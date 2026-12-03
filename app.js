@@ -12,6 +12,7 @@ const state = {
   addresses: [],      // {id, raw, details, clientName, phone, amount, paymentMethod, lat, lng, status:'pending'|'ok'|'error', courierId:null}
   routes: {},         // courierId -> {order:[addressId...], legs:[{distKm,durMin}], totalKm, totalMin}
   routeSelection: new Set(), // address ids currently checked in the Trasee tab, for bulk move
+  greetingNames: {},  // phoneKey -> {name, savedAt} — prenume corectate de dispecer, synced live from dispatcherData/greetingNames, see rememberGreetingName
   verifiedAddresses: {}, // addressLookupKey -> {lat,lng,originalText,savedAt} — synced live from dispatcherData/verifiedAddresses, see saveVerifiedAddress
   nextCourierId: 1,
   nextAddrId: 1,
@@ -227,6 +228,12 @@ function initFirestoreSync(){
     updateExportButtonsState();
     syncCourierRunListeners();
   }, (err) => console.error('Nu am putut sincroniza traseele', err));
+
+  // Prenume corectate în „Mesaje clienți”, ținute minte după telefon (2026-12-03) — un client care
+  // comandă din nou primește direct numele corect, fără să mai fie verificat de fiecare dată.
+  db.collection('dispatcherData').doc('greetingNames').onSnapshot((doc) => {
+    state.greetingNames = (doc.exists && doc.data().entries) || {};
+  }, (err) => console.error('Nu am putut sincroniza prenumele salvate', err));
 
   // Faza 7: baza de adrese verificate trăia doar în localStorage (per browser/dispozitiv) — o
   // corecție făcută pe un dispozitiv nu ajungea NICIODATĂ pe altul. Găsit pe teren: aceeași
@@ -5312,9 +5319,43 @@ function toTitleCase(word){
  */
 function getGreetingFirstName(addr){
   if (addr.greetingNameOverride) return addr.greetingNameOverride;
+  const remembered = state.greetingNames[greetingPhoneKey(addr.phone)];
+  if (remembered && remembered.name) return remembered.name;
+  return autoGreetingFirstName(addr);
+}
+
+/** Prenumele ghicit automat din datele comenzii — fără corecții manuale. */
+function autoGreetingFirstName(addr){
   const source = addr.firstName || splitClientName(addr.clientName).firstName;
   const firstWord = String(source || '').trim().split(/\s+/)[0] || '';
   return toTitleCase(firstWord);
+}
+
+/** Cheia după care se ține minte prenumele: doar cifrele numărului normalizat (ex: 40722598835). */
+function greetingPhoneKey(phone){
+  return normalizePhoneForMessages(phone).replace(/\D/g, '');
+}
+
+/**
+ * Ține minte (sincronizat, toate dispozitivele) prenumele corectat pentru acest telefon. Dacă
+ * dispecerul revine la numele ghicit automat sau golește câmpul, corecția salvată se șterge.
+ */
+function rememberGreetingName(addr, name){
+  const key = greetingPhoneKey(addr.phone);
+  if (key.length < 9) return; // fără telefon valid nu avem după ce să-l recunoaștem data viitoare
+  const ref = db.collection('dispatcherData').doc('greetingNames');
+  if (!name || name === autoGreetingFirstName(addr)){
+    if (!state.greetingNames[key]) return;
+    delete state.greetingNames[key];
+    ref.update({ [`entries.${key}`]: firebase.firestore.FieldValue.delete() })
+      .catch(e => console.error('Nu am putut șterge prenumele salvat', e));
+    return;
+  }
+  if (state.greetingNames[key] && state.greetingNames[key].name === name) return;
+  const entry = { name, savedAt: new Date().toISOString() };
+  state.greetingNames[key] = entry;
+  ref.set({ entries: { [key]: entry } }, { merge: true })
+    .catch(e => console.error('Nu am putut salva prenumele', e));
 }
 
 /** Romanian mobile numbers are usually typed as 07xxxxxxxx — Messages.app on Mac matches phone-number
@@ -5396,6 +5437,8 @@ function getMessageableStops(){
   });
   return stops;
 }
+
+const greetingSaveTimers = new Map(); // addrId -> timer; vezi salvarea numelui corectat în showGenerateMessagesModal
 
 async function showGenerateMessagesModal(){
   const stops = getMessageableStops();
@@ -5504,6 +5547,15 @@ async function showGenerateMessagesModal(){
     row.querySelector('.gm-name-input:not(.gm-day-input)').addEventListener('input', (e) => {
       addr.greetingNameOverride = e.target.value.trim();
       updatePreview();
+      // Salvat imediat (nu doar la „Descarcă”) — altfel o corecție făcută, apoi fereastra închisă
+      // ca să refaci traseele, se pierdea și numele trebuia verificat din nou.
+      clearTimeout(greetingSaveTimers.get(addr.id));
+      const typedName = addr.greetingNameOverride;
+      greetingSaveTimers.set(addr.id, setTimeout(() => {
+        greetingSaveTimers.delete(addr.id);
+        saveAddressesToStorage();
+        rememberGreetingName(addr, typedName);
+      }, 600));
     });
     dayRowInput.addEventListener('input', () => {
       dayOverrides.add(addr.id);
@@ -5566,7 +5618,10 @@ async function showGenerateMessagesModal(){
       };
     });
     const sentAt = new Date().toISOString();
-    included.forEach(({ addr }) => { addr.messageSentAt = sentAt; });
+    included.forEach(({ addr }) => {
+      addr.messageSentAt = sentAt;
+      if (addr.greetingNameOverride) rememberGreetingName(addr, addr.greetingNameOverride); // și corecțiile făcute înainte de această funcție
+    });
     // Data livrării ajunge pe pagina de urmărire a fiecărui client (vezi tracking.js
     // deliveryDayState): până în ziua livrării vede „Comanda ta va fi livrată mâine…”, nu
     // „Curierul e în drum spre tine”. Setată pe traseul fiecărui curier inclus, apoi retrimisă.
