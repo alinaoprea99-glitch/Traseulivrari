@@ -3310,17 +3310,23 @@ async function computeOptimizedRoute(courier, stops){
     // optimizedOrder is a list of point-indices; translate the middle ones back to stops
     const orderedIds = optimizedOrder.slice(1, -1).map(idx => stops[idx - 1].id);
 
-    // per-leg duration, in the final optimized order
+    // Pozițiile fixate manual (pinnedPosition) se aplică ACUM, înainte de durate și geometrie —
+    // găsit pe teren 2026-12-03: se aplicau abia la final, iar liniile de pe hartă rămâneau
+    // desenate în ordinea dinainte de fixare (numerele opririlor corecte, liniile nu).
+    const finalOrderIds = applyPinnedPositions(orderedIds);
+    const finalPointOrder = [0, ...finalOrderIds.map(id => stops.findIndex(s => s.id === id) + 1), points.length - 1];
+
+    // per-leg duration, in the final order
     const legDurationsMin = [];
-    for (let i = 0; i < optimizedOrder.length - 1; i++){
-      legDurationsMin.push(matrix[optimizedOrder[i]][optimizedOrder[i+1]] / 60);
+    for (let i = 0; i < finalPointOrder.length - 1; i++){
+      legDurationsMin.push(matrix[finalPointOrder[i]][finalPointOrder[i+1]] / 60);
     }
     const totalMin = legDurationsMin.reduce((s, m) => s + m, 0);
 
     // 3. Fetch the real geometry (for drawing on the map) and total distance via Route
     //    Service, using the now-fixed optimized order — Route Service draws the path
     //    through the given points in the given order, it does not reorder them.
-    const orderedPoints = optimizedOrder.map(idx => points[idx]);
+    const orderedPoints = finalPointOrder.map(idx => points[idx]);
     const routeCoordStr = orderedPoints.map(p => `${p.lng},${p.lat}`).join(';');
     let geometry = null, legGeometries = null, totalKm = null;
     // The public OSRM demo server's /route endpoint is noticeably flakier than /table under
@@ -3337,7 +3343,7 @@ async function computeOptimizedRoute(courier, stops){
         const routeData = await routeRes.json();
         if (routeData.code === 'Ok' && routeData.routes && routeData.routes.length){
           geometry = routeData.routes[0].geometry;
-          legGeometries = buildLegGeometries(routeData, orderedIds);
+          legGeometries = buildLegGeometries(routeData, finalOrderIds);
           totalKm = routeData.routes[0].distance / 1000;
         } else {
           console.error('OSRM route geometry request returned', routeData.code, routeRes.status);
@@ -3355,7 +3361,7 @@ async function computeOptimizedRoute(courier, stops){
       showToast(`${courier.name}: traseul afișat e o aproximare (linie punctată) — serviciul de rutare nu a răspuns pentru geometria exactă.`, true);
     }
 
-    const finalOrder = applyPinnedPositions(orderedIds);
+    const finalOrder = finalOrderIds;
     state.routes[courier.id] = {
       order: finalOrder,
       totalKm,
@@ -3365,12 +3371,7 @@ async function computeOptimizedRoute(courier, stops){
       legDurationsMin,
       ...sentRunFieldsToCarryForward(courier.id)
     };
-    // Deliberately NOT recalcRouteDistance() here even if a pin moved something — that
-    // function nulls out geometry/legGeometries as its own straight-line-fallback contract
-    // (correct for a quick manual drag with no fresh OSRM data, wrong here: it would throw
-    // away the real road geometry we just successfully fetched, for the sake of slightly
-    // more precise totals). totalKm/totalMin/windows stay a close approximation for the
-    // handful of stops next to a pin — the real map line is worth far more than that.
+    // Geometria, duratele și intervalele sunt deja calculate pe ordinea finală (cu pozițiile fixate).
     computeDeliveryWindows(courier, state.routes[courier.id]);
   } catch (e){
     console.error('Route optimization error', e);
@@ -4750,6 +4751,7 @@ function moveStopByOffset(addrId, offset){
   recalcRouteDistance(courierId);
   renderRouteSummary();
   redrawMap();
+  refreshRouteGeometryAfterManualReorder(courierId);
 }
 
 // newPosition is 1-based, as typed by the dispatcher into the position badge.
@@ -4771,6 +4773,7 @@ function moveStopToPosition(addrId, newPosition){
   recalcRouteDistance(courierId);
   renderRouteSummary();
   redrawMap();
+  refreshRouteGeometryAfterManualReorder(courierId);
 }
 
 /**
@@ -4804,6 +4807,7 @@ function moveStopsToPosition(addrIds, newPosition){
       if (addr) addr.pinnedPosition = insertAt + 1 + i; // see applyPinnedPositions — survives the next "Repartizează automat"
     });
     recalcRouteDistance(courierId);
+    refreshRouteGeometryAfterManualReorder(courierId);
   });
 }
 
@@ -4848,6 +4852,28 @@ function reorderStop(courierId, draggedId, targetId){
   recalcRouteDistance(courierId);
   renderRouteSummary();
   redrawMap();
+  refreshRouteGeometryAfterManualReorder(courierId);
+}
+
+/**
+ * După o reordonare manuală, recalcRouteDistance pune imediat o estimare în linie dreaptă;
+ * aici cerem în fundal geometria reală pe drumuri pentru NOUA ordine (recomputeRouteFixedOrder,
+ * pe o copie). Rezultatul se aplică doar dacă ordinea n-a mai fost schimbată între timp — altfel
+ * o reordonare rapidă următoare ar fi suprascrisă cu linii pentru o ordine veche.
+ */
+function refreshRouteGeometryAfterManualReorder(courierId){
+  const route = state.routes[courierId];
+  const courier = state.couriers.find(c => c.id === courierId);
+  if (!route || !courier || !route.order.length) return;
+  const orderKey = route.order.join(',');
+  const draft = { ...route, order: route.order.slice() };
+  recomputeRouteFixedOrder(courier, draft).then(() => {
+    const live = state.routes[courierId];
+    if (!live || live.order.join(',') !== orderKey || !draft.geometry) return;
+    ['totalKm', 'totalMin', 'geometry', 'legGeometries', 'legDurationsMin', 'windows'].forEach(f => { live[f] = draft[f]; });
+    renderRouteSummary();
+    redrawMap();
+  });
 }
 
 function recalcRouteDistance(courierId){
