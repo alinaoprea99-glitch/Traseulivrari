@@ -362,15 +362,59 @@ function saveAddressesToStorage(){
  * just at the storage boundary; every other part of the app keeps using the plain
  * [lng,lat] tuples GeoJSON/Leaflet expect.
  */
+// 2026-12-03: geometriile (traseul complet + câte o bucată per oprire, legGeometries) se salvau ca
+// array-uri de {lng,lat} — ~56 octeți/punct în Firestore. Cu 53 de adrese, 3 curieri și opriri
+// departe (Lipia, Balotești, Vidra…) documentul routes a depășit limita de 1 MiB: serverul
+// respingea salvarea, traseele apăreau ~2 secunde (scrierea locală) apoi dispăreau când
+// Firestore revenea la documentul vechi, gol. Acum se salvează ca polyline codat (text, ~5-8
+// octeți/punct). Citirea acceptă în continuare și formatul vechi (array de {lng,lat}).
+const POLYLINE_PRECISION = 1e6;
+
+function encodePolyline(points){ // points: [[lng, lat], ...]
+  let out = '', prevLat = 0, prevLng = 0;
+  const enc = (v) => {
+    v = v < 0 ? ~(v << 1) : (v << 1);
+    let s = '';
+    while (v >= 0x20){ s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; }
+    return s + String.fromCharCode(v + 63);
+  };
+  points.forEach(([lng, lat]) => {
+    const la = Math.round(lat * POLYLINE_PRECISION), ln = Math.round(lng * POLYLINE_PRECISION);
+    out += enc(la - prevLat) + enc(ln - prevLng);
+    prevLat = la; prevLng = ln;
+  });
+  return out;
+}
+
+function decodePolyline(str){ // -> [[lng, lat], ...]
+  const points = [];
+  let i = 0, lat = 0, lng = 0;
+  const dec = () => {
+    let result = 0, shift = 0, b;
+    do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+    return (result & 1) ? ~(result >> 1) : (result >> 1);
+  };
+  while (i < str.length){
+    lat += dec(); lng += dec();
+    points.push([lng / POLYLINE_PRECISION, lat / POLYLINE_PRECISION]);
+  }
+  return points;
+}
+
 function routesForFirestore(routes){
   const out = {};
   Object.entries(routes).forEach(([courierId, route]) => {
     out[courierId] = { ...route };
     if (route.geometry && Array.isArray(route.geometry.coordinates)){
-      out[courierId].geometry = {
-        ...route.geometry,
-        coordinates: route.geometry.coordinates.map(([lng, lat]) => ({ lng, lat }))
-      };
+      const { coordinates, ...rest } = route.geometry;
+      out[courierId].geometry = { ...rest, encoded: encodePolyline(coordinates) };
+    }
+    if (route.legGeometries && typeof route.legGeometries === 'object'){
+      const legs = {};
+      Object.entries(route.legGeometries).forEach(([addrId, pts]) => {
+        legs[addrId] = Array.isArray(pts) ? encodePolyline(pts.map(p => [p.lng, p.lat])) : pts;
+      });
+      out[courierId].legGeometries = legs;
     }
   });
   return out;
@@ -380,11 +424,23 @@ function routesFromFirestore(data){
   const out = {};
   Object.entries(data || {}).forEach(([courierId, route]) => {
     out[courierId] = { ...route };
-    if (route.geometry && Array.isArray(route.geometry.coordinates)){
+    if (route.geometry && typeof route.geometry.encoded === 'string'){
+      const { encoded, ...rest } = route.geometry;
+      out[courierId].geometry = { ...rest, coordinates: decodePolyline(encoded) };
+    } else if (route.geometry && Array.isArray(route.geometry.coordinates)){
       out[courierId].geometry = {
         ...route.geometry,
         coordinates: route.geometry.coordinates.map(c => [c.lng, c.lat])
       };
+    }
+    if (route.legGeometries && typeof route.legGeometries === 'object'){
+      const legs = {};
+      Object.entries(route.legGeometries).forEach(([addrId, pts]) => {
+        legs[addrId] = typeof pts === 'string'
+          ? decodePolyline(pts).map(([lng, lat]) => ({ lng, lat }))
+          : pts;
+      });
+      out[courierId].legGeometries = legs;
     }
   });
   return out;
@@ -392,7 +448,11 @@ function routesFromFirestore(data){
 
 function saveRoutesToStorage(){
   db.collection('dispatcherData').doc('routes').set(routesForFirestore(state.routes))
-    .catch(e => console.error('Could not save routes', e));
+    .catch(e => {
+      console.error('Could not save routes', e);
+      // Nu mai eșua în tăcere — fără asta traseele „dispăreau” fără nicio explicație.
+      showToast('Traseele NU s-au putut salva: ' + (e && e.message ? e.message : e), true);
+    });
 }
 
 function addCourier(){
