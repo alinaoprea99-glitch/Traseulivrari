@@ -2405,9 +2405,20 @@ function pushHistorySnapshot(){
       nextCourierId: state.nextCourierId,
       addresses: state.addresses,
       nextAddrId: state.nextAddrId,
-      routes: state.routes
+      // Codat compact (ca în Firestore, vezi routesForFirestore) — brut, 5 intrări × ~700 KB la
+      // 70 de comenzi se apropiau de limita de ~5 MB a localStorage.
+      routes: routesForFirestore(state.routes),
+      routesEncoded: true
     });
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, MAX_HISTORY_ENTRIES)));
+    // Dacă tot nu încape (spațiu ocupat de altceva), renunță la cele mai vechi intrări, nu la cea nouă.
+    for (let keep = MAX_HISTORY_ENTRIES; keep >= 1; keep--){
+      try {
+        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, keep)));
+        return;
+      } catch (e){
+        if (keep === 1) throw e;
+      }
+    }
   } catch (e){
     console.error('Could not save route history', e);
   }
@@ -2434,7 +2445,8 @@ function restoreHistorySnapshot(index){
   state.nextCourierId = snap.nextCourierId || (snap.couriers.length ? Math.max(...snap.couriers.map(c => c.id)) + 1 : 1);
   state.addresses = snap.addresses;
   state.nextAddrId = snap.nextAddrId || (snap.addresses.length ? Math.max(...snap.addresses.map(a => a.id)) + 1 : 1);
-  state.routes = (snap.routes && typeof snap.routes === 'object' && !Array.isArray(snap.routes)) ? snap.routes : {};
+  const snapRoutes = (snap.routes && typeof snap.routes === 'object' && !Array.isArray(snap.routes)) ? snap.routes : {};
+  state.routes = snap.routesEncoded ? routesFromFirestore(snapRoutes) : snapRoutes;
   state.routeSelection.clear();
 
   renderCouriers();
