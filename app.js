@@ -5684,7 +5684,7 @@ async function showGenerateMessagesModal(){
       };
     });
     const sentAt = new Date().toISOString();
-    included.forEach(({ addr, mergedAddrs }) => {
+    included.forEach(({ addr, win, mergedAddrs }) => {
       const windowInFile = formatWindowForMessage(win);
       (mergedAddrs || [addr]).forEach(a => { a.messageSentAt = sentAt; a.messageWindow = windowInFile; });
       if (addr.greetingNameOverride) rememberGreetingName(addr, addr.greetingNameOverride); // și corecțiile făcute înainte de această funcție
