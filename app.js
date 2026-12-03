@@ -2344,6 +2344,10 @@ async function runAutoAssignAndRoute(){
       await insertNewAddressesIntoExistingRoutes(newAddrs, validCouriers);
       return;
     }
+    if (mode === 'reorder'){
+      await reoptimizeRoutesKeepingCouriers(validCouriers);
+      return;
+    }
   }
 
   showToast('Se repartizează adresele…');
@@ -2384,6 +2388,41 @@ async function runAutoAssignAndRoute(){
   updateExportButtonsState();
   pushHistorySnapshot();
   showToast('Trasee generate.');
+  switchToTab('panel-trasee');
+}
+
+/**
+ * „Reoptimizează ordinea — păstrează curierii” (2026-12-03): după mutări manuale între curieri,
+ * dispecerul vrea doar ordinea optimă pe fiecare traseu, FĂRĂ ca repartizarea automată să mute
+ * din nou adresele (ce face „Refă toate traseele de la zero” pentru adresele fără lacăt). Fiecare
+ * adresă rămâne exact la curierul actual; computeOptimizedRoute respectă pozițiile fixate
+ * (pinnedPosition) și păstrează legătura cu traseul deja trimis curierului, care e apoi resincronizat.
+ */
+async function reoptimizeRoutesKeepingCouriers(couriers){
+  showToast('Se reoptimizează ordinea pe fiecare traseu…');
+  for (const courier of couriers){
+    const assigned = state.addresses.filter(a => a.courierId === courier.id && a.status === 'ok' && !a.cancelled);
+    if (!assigned.length){
+      // Toate adresele lui au fost mutate la alții — golim traseul înainte de resincronizare (ca în
+      // cancelStop), ca un curier care îl are deja deschis să vadă opririle dispărând.
+      if (state.routes[courier.id]){
+        state.routes[courier.id].order = [];
+        syncRouteToCourierIfSent(courier.id);
+      }
+      delete state.routes[courier.id];
+      continue;
+    }
+    await computeOptimizedRoute(courier, assigned);
+    syncRouteToCourierIfSent(courier.id);
+  }
+  renderAddresses();
+  renderCouriers();
+  renderRouteSummary();
+  redrawMap();
+  updateMapTopBar();
+  updateExportButtonsState();
+  pushHistorySnapshot();
+  showToast('Ordinea traseelor a fost reoptimizată — curierii au rămas aceiași.');
   switchToTab('panel-trasee');
 }
 
@@ -4627,10 +4666,11 @@ function askAutoAssignMode(newCount, notLocatedCount = 0){
         ${notLocatedCount ? `<div class="hint" style="margin-bottom:12px; color:var(--danger);">⚠ ${notLocatedCount === 1 ? 'O adresă nouă nu e încă localizată' : `${notLocatedCount} adrese noi nu sunt încă localizate`}, deci nu ${notLocatedCount === 1 ? 'poate fi inserată' : 'pot fi inserate'}. Apasă întâi „Localizează adresele”, așteaptă să se termine, apoi „Repartizează automat” din nou.</div>` : ''}
         <div style="display:flex; flex-direction:column; gap:6px;">
           ${newCount ? `<button class="btn btn-primary btn-sm" data-mode="insert">Inserează doar ${newCount === 1 ? 'adresa nouă' : 'adresele noi'} (recomandat)</button>` : ''}
+          <button class="btn ${newCount ? 'btn-ghost' : 'btn-primary'} btn-sm" data-mode="reorder">Reoptimizează ordinea — păstrează curierii${newCount ? '' : ' (recomandat)'}</button>
           <button class="btn btn-ghost btn-sm" data-mode="full">Refă toate traseele de la zero</button>
           <button class="btn btn-ghost btn-sm" data-mode="">Anulează</button>
         </div>
-        <div class="hint" style="margin-top:10px;">„Refă toate traseele” poate muta clienți între curieri și le poate schimba ordinea și intervalul deja comunicat.</div>
+        <div class="hint" style="margin-top:10px;">„Reoptimizează ordinea” lasă fiecare adresă la curierul la care e acum (inclusiv mutările tale manuale) și recalculează doar ordinea opririlor pe fiecare traseu; pozițiile fixate cu lacăt rămân pe loc. Intervalele orare se pot schimba.<br>„Refă toate traseele” poate muta clienți între curieri și le poate schimba ordinea și intervalul deja comunicat.</div>
       </div>`;
     document.body.appendChild(overlay);
     const done = mode => { overlay.remove(); resolve(mode || null); };
