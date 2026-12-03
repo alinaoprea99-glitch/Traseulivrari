@@ -3583,15 +3583,30 @@ function formatMinutesToTime(totalMin){
  * then rounded DOWN to the nearest hour, giving a [rounded, rounded+2h] window.
  * e.g. arrival 10:00 -> 10:00–12:00 · arrival 11:30 -> 11:00–13:00 · arrival 11:59 -> 11:00–13:00
  */
+/** Aceeași adresă de livrare: același text de adresă sau coordonate la câțiva metri. */
+function sameDeliverySpot(a, b){
+  if (!a || !b) return false;
+  if (addressLookupKey(a.raw) === addressLookupKey(b.raw)) return true;
+  return a.lat != null && b.lat != null && haversine(a.lat, a.lng, b.lat, b.lng) < 0.02;
+}
+
 function computeDeliveryWindows(courier, route){
   const departureMin = parseTimeToMinutes(courier.departureTime || '10:00');
   const legs = route.legDurationsMin || [];
   const windows = {};
 
   let cumulativeMin = departureMin;
+  let prevAddr = null, prevArrivalMin = null;
   route.order.forEach((addrId, idx) => {
+    const addr = state.addresses.find(a => a.id === addrId);
+    // Două comenzi la aceeași adresă, una după alta (2026-12-03, ex: același client cu 2 comenzi):
+    // e o singură oprire pentru curier — aceeași oră de sosire și același interval, fără încă 10
+    // minute de predare între ele (care împingeau a doua comandă în alt interval orar).
+    const sameSpotAsPrev = sameDeliverySpot(prevAddr, addr);
+    if (sameSpotAsPrev) cumulativeMin -= STOP_BUFFER_MIN;
     cumulativeMin += (legs[idx] || 0); // driving time to reach this stop
-    const arrivalMin = cumulativeMin;
+    const arrivalMin = sameSpotAsPrev ? prevArrivalMin : cumulativeMin;
+    prevAddr = addr; prevArrivalMin = arrivalMin;
     const roundedHour = Math.floor(arrivalMin / 60) * 60;
     // Interval deja comunicat clientului (vezi insertAddressIntoRoute) — rămâne cel trimis, chiar
     // dacă o oprire inserată ulterior mută sosirea estimată; doar semnalăm dacă îl depășește.
@@ -5438,10 +5453,58 @@ function getMessageableStops(){
   return stops;
 }
 
+/**
+ * addr.messageSentAt = când a fost DESCĂRCAT mesajul în fișier (nu trimis — dispecerul îl descarcă
+ * seara și îl trimite a doua zi dimineață). addr.messageWindow = intervalul pus atunci în fișier.
+ * Un mesaj descărcat rămâne valabil doar cât intervalul n-a mai fost schimbat între timp (rutare
+ * refăcută, reordonare) — altfel fișierul descărcat are un interval greșit și trebuie regenerat.
+ * Mesajele descărcate înainte de acest câmp (fără messageWindow) sunt considerate valabile.
+ */
+function isMessageStillValid(stop, currentWindowText){
+  return stop.mergedAddrs.every(a => a.messageSentAt && (!a.messageWindow || a.messageWindow === currentWindowText));
+}
+
+function downloadedLabel(stop, currentWindowText){
+  const downloaded = stop.mergedAddrs.filter(a => a.messageSentAt);
+  if (!downloaded.length) return '';
+  const changed = downloaded.find(a => a.messageWindow && a.messageWindow !== currentWindowText);
+  if (changed){
+    return ` <span class="hint" style="font-weight:normal; color:var(--danger);">· ⚠ Interval schimbat de la descărcare (în fișier: ${escapeHtml(changed.messageWindow)}) — descarcă din nou</span>`;
+  }
+  if (downloaded.length < stop.mergedAddrs.length){
+    return ` <span class="hint" style="font-weight:normal; color:var(--danger);">· ⚠ Comandă nouă de la descărcare — descarcă din nou</span>`;
+  }
+  const latest = downloaded.map(a => a.messageSentAt).sort().pop();
+  return ` <span class="hint" style="font-weight:normal;">· Descărcat (${escapeHtml(formatMessageSentAt(latest))})</span>`;
+}
+
 const greetingSaveTimers = new Map(); // addrId -> timer; vezi salvarea numelui corectat în showGenerateMessagesModal
 
+/**
+ * Un singur mesaj per client și adresă (2026-12-03): două comenzi ale aceluiași client (același
+ * telefon) la aceeași adresă primeau 2 SMS-uri, uneori cu intervale diferite. Comenzile se unesc
+ * într-un singur rând; mesajul folosește intervalul celei mai devreme și linkul ei de urmărire.
+ * stop.mergedAddrs = toate comenzile acoperite de mesaj (inclusiv stop.addr).
+ */
+function mergeSameClientStops(stops){
+  const merged = [];
+  stops.forEach(stop => {
+    const key = greetingPhoneKey(stop.addr.phone);
+    const existing = key && merged.find(m => greetingPhoneKey(m.addr.phone) === key && sameDeliverySpot(m.addr, stop.addr));
+    if (!existing){
+      merged.push({ ...stop, mergedAddrs: [stop.addr] });
+      return;
+    }
+    existing.mergedAddrs.push(stop.addr);
+    if (parseTimeToMinutes(stop.win.windowStart) < parseTimeToMinutes(existing.win.windowStart)){
+      Object.assign(existing, { addr: stop.addr, win: stop.win, courier: stop.courier, route: stop.route });
+    }
+  });
+  return merged;
+}
+
 async function showGenerateMessagesModal(){
-  const stops = getMessageableStops();
+  const stops = mergeSameClientStops(getMessageableStops());
   if (!stops.length){
     showToast('Niciun client cu telefon și interval de livrare calculat — generează întâi traseele.', true);
     return;
@@ -5464,7 +5527,7 @@ async function showGenerateMessagesModal(){
         </div>
       </div>
       <label id="gmOnlyNewWrap" style="display:none; align-items:center; gap:6px; margin-bottom:10px; font-size:13px; cursor:pointer;">
-        <input type="checkbox" id="gmOnlyNew"> <span>Doar clienții fără mesaj trimis <span id="gmOnlyNewCount" class="hint"></span></span>
+        <input type="checkbox" id="gmOnlyNew"> <span>Doar clienții nedescărcați sau cu interval schimbat <span id="gmOnlyNewCount" class="hint"></span></span>
       </label>
       <div id="gmRows" style="max-height:42vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
         <div class="loading-row" id="gmLoadingRow" style="justify-content:center;"><span class="spinner sp-dark"></span><span>Se pregătesc linkurile de urmărire…</span></div>
@@ -5528,7 +5591,7 @@ async function showGenerateMessagesModal(){
     const row = document.createElement('div');
     row.className = 'gm-row';
     row.innerHTML = `
-      <div class="gm-fullname">${escapeHtml(addr.clientName || addr.raw)}${addr.messageSentAt ? ` <span class="hint" style="font-weight:normal;">· Mesaj trimis deja (${escapeHtml(formatMessageSentAt(addr.messageSentAt))})</span>` : ''}</div>
+      <div class="gm-fullname">${escapeHtml(addr.clientName || addr.raw)}${stop.mergedAddrs.length > 1 ? ` <span class="hint" style="font-weight:normal;">· ${stop.mergedAddrs.length} comenzi la aceeași adresă — un singur mesaj</span>` : ''}${downloadedLabel(stop, windowText)}</div>
       <div class="gm-row-top">
         <input type="text" class="gm-name-input" data-id="${addr.id}" value="${escapeHtml(getGreetingFirstName(addr))}" placeholder="prenume">
         <span class="gm-phone">${escapeHtml(addr.phone)}</span>
@@ -5583,10 +5646,13 @@ async function showGenerateMessagesModal(){
   const onlyNewWrap = overlay.querySelector('#gmOnlyNewWrap');
   const onlyNewBox = overlay.querySelector('#gmOnlyNew');
   const downloadBtn = overlay.querySelector('#gmDownloadBtn');
-  const sentCount = stops.filter(st => st.addr.messageSentAt).length;
-  const includedRows = () => rows.filter(r => !(onlyNewBox.checked && r.stop.addr.messageSentAt));
+  // Un rând unit e „trimis” doar dacă TOATE comenzile lui au primit deja mesaj (o comandă nouă a
+  // aceluiași client, adăugată după, retrimite mesajul unic).
+  const isSent = st => isMessageStillValid(st, formatWindowForMessage(st.win));
+  const sentCount = stops.filter(isSent).length;
+  const includedRows = () => rows.filter(r => !(onlyNewBox.checked && isSent(r.stop)));
   const applyOnlyNewFilter = () => {
-    rows.forEach(r => { r.row.style.display = onlyNewBox.checked && r.stop.addr.messageSentAt ? 'none' : ''; });
+    rows.forEach(r => { r.row.style.display = onlyNewBox.checked && isSent(r.stop) ? 'none' : ''; });
     const n = includedRows().length;
     downloadBtn.textContent = `Descarcă fișierul (${n})`;
     downloadBtn.disabled = n === 0;
@@ -5594,7 +5660,7 @@ async function showGenerateMessagesModal(){
   if (sentCount){
     onlyNewWrap.style.display = 'flex';
     onlyNewBox.checked = true;
-    overlay.querySelector('#gmOnlyNewCount').textContent = `(${sentCount} au primit deja mesaj)`;
+    overlay.querySelector('#gmOnlyNewCount').textContent = `(${sentCount} descărcați deja, cu intervalul neschimbat)`;
   }
   onlyNewBox.addEventListener('change', applyOnlyNewFilter);
   applyOnlyNewFilter();
@@ -5618,8 +5684,9 @@ async function showGenerateMessagesModal(){
       };
     });
     const sentAt = new Date().toISOString();
-    included.forEach(({ addr }) => {
-      addr.messageSentAt = sentAt;
+    included.forEach(({ addr, mergedAddrs }) => {
+      const windowInFile = formatWindowForMessage(win);
+      (mergedAddrs || [addr]).forEach(a => { a.messageSentAt = sentAt; a.messageWindow = windowInFile; });
       if (addr.greetingNameOverride) rememberGreetingName(addr, addr.greetingNameOverride); // și corecțiile făcute înainte de această funcție
     });
     // Data livrării ajunge pe pagina de urmărire a fiecărui client (vezi tracking.js
