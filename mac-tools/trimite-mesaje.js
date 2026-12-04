@@ -76,7 +76,7 @@ function queryChatDb(sql){
 /** Returns a Map<normalizedPhone, {service, error, dateSec}> of the most recent outgoing message per handle since sinceUnixSeconds, or null if chat.db couldn't be read (no Full Disk Access). */
 function fetchDeliveryStatusSince(sinceUnixSeconds){
   const sinceAppleNs = Math.floor((sinceUnixSeconds - APPLE_EPOCH_OFFSET_SEC) * 1e9);
-  const sql = `SELECT h.id as handle, m.service as service, m.error as error, m.date as date FROM message m JOIN handle h ON m.handle_id = h.ROWID WHERE m.is_from_me = 1 AND m.date >= ${sinceAppleNs} ORDER BY m.date ASC;`;
+  const sql = `SELECT h.id as handle, m.service as service, m.error as error, m.is_delivered as delivered, m.date as date FROM message m JOIN handle h ON m.handle_id = h.ROWID WHERE m.is_from_me = 1 AND m.date >= ${sinceAppleNs} ORDER BY m.date ASC;`;
   let out;
   try {
     out = queryChatDb(sql);
@@ -86,7 +86,7 @@ function fetchDeliveryStatusSince(sinceUnixSeconds){
   const rows = out && out.trim() ? JSON.parse(out) : [];
   const byPhone = new Map();
   rows.forEach((r) => {
-    byPhone.set(normalizePhoneForMatch(r.handle), { service: r.service, error: r.error, dateSec: r.date / 1e9 + APPLE_EPOCH_OFFSET_SEC });
+    byPhone.set(normalizePhoneForMatch(r.handle), { service: r.service, error: r.error, delivered: r.delivered, dateSec: r.date / 1e9 + APPLE_EPOCH_OFFSET_SEC });
   });
   return byPhone;
 }
@@ -138,7 +138,7 @@ function sleepSeconds(seconds){
 // filtrată ca spam de operator — păstrăm aceeași pauză și pentru etapa 2 (SMS), unde riscul
 // ăsta chiar există (spre deosebire de etapa 1, iMessage, care nu trece prin operator).
 const SEND_INTERVAL_SEC = 10;
-const VERIFY_WAIT_SEC = 8; // Messages scrie rezultatul real în chat.db asincron, la câteva secunde după "send"
+const VERIFY_WAIT_SEC = 30; // Messages scrie rezultatul real în chat.db asincron, după "send" — confirmarea de livrare iMessage poate întârzia
 
 /** Trimite o listă de {phone, message} pe rândul dat de script, cu pauză între mesaje — fără nicio verificare, doar trimiterea propriu-zisă. Returnează lista celor la care "send" a aruncat eroare imediat. */
 function sendBatch(script, entries, label){
@@ -186,6 +186,14 @@ function verifyAndSplit(entries, sinceUnixSeconds){
     } else if (status.error && status.error !== 0){
       needsRetry.push(entry);
       console.log(`  ✗ ${entry.phone}: NELIVRAT (eroare ${status.error}, canal ${status.service || 'necunoscut'}) — trece la etapa următoare`);
+    } else if (status.service === 'iMessage' && status.delivered !== 1){
+      // Găsit pe teren 2026-12-04: 38 din 52 de mesaje iMessage către numere fără iMessage au rămas
+      // „în trimitere” (fără eroare, nelivrate) — vechea verificare cerea doar „fără eroare” și le
+      // considera confirmate, deci nu mai trimitea SMS. iMessage are confirmare de livrare reală
+      // (is_delivered) — doar ea contează. (SMS-ul prin releu nu are mereu confirmare, de aceea
+      // regula asta e doar pentru iMessage.)
+      needsRetry.push(entry);
+      console.log(`  ✗ ${entry.phone}: iMessage NELIVRAT (fără confirmare de livrare) — trece la etapa următoare`);
     } else {
       confirmedOk.push(entry);
       console.log(`  ✓ ${entry.phone}: confirmat (canal ${status.service || 'necunoscut'})`);
@@ -197,6 +205,7 @@ function verifyAndSplit(entries, sinceUnixSeconds){
 function main(){
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
+  const smsOnly = args.includes('--doar-sms'); // sare peste etapa 1 (iMessage) — pentru retrimiterea celor nelivrați
   const filePath = args.find((a) => !a.startsWith('--'));
 
   if (!filePath){
@@ -218,7 +227,7 @@ function main(){
   }
 
   console.log(`${entries.length} mesaje de trimis${dryRun ? '  —  DRY RUN: nu se trimite nimic real' : ''}.`);
-  console.log('Etapa 1: iMessage pentru toți. Etapa 2: SMS doar pentru cei neconfirmați din etapa 1.\n');
+  console.log(smsOnly ? 'Doar SMS (--doar-sms): fără etapa iMessage.\n' : 'Etapa 1: iMessage pentru toți. Etapa 2: SMS doar pentru cei neconfirmați din etapa 1.\n');
 
   if (dryRun){
     const estMin = Math.round((entries.length - 1) * SEND_INTERVAL_SEC / 60);
@@ -228,6 +237,16 @@ function main(){
       console.log(entry.message.split('\n').map((l) => `    ${l}`).join('\n'));
       console.log('    (dry-run, nu s-a trimis)\n');
     });
+    return;
+  }
+
+  if (smsOnly){
+    console.log('--- Doar SMS (--doar-sms) ---\n');
+    const smsStart = Math.floor(Date.now() / 1000) - 2;
+    sendBatch(SEND_SMS_APPLESCRIPT, entries, 'SMS');
+    const { confirmedOk, needsRetry } = verifyAndSplit(entries, smsStart);
+    console.log(`\nRezultat: ${confirmedOk.length} SMS trimise fără eroare, ${needsRetry.length} NECONFIRMATE.`);
+    needsRetry.forEach((e) => console.log(`  - ${e.phone}`));
     return;
   }
 
