@@ -311,7 +311,6 @@ let payload = null;
 let statuses = {};
 let checkins = {};
 let notes = {};
-let noteSaveTimers = {};
 let currentView = 'list';
 let loadingRun = true; // true until the first Firestore snapshot (or an error) arrives — distinguishes "still loading" from "genuinely invalid link" in render()
 
@@ -595,8 +594,30 @@ function switchView(view){
   render();
 }
 
+// Cât timp curierul scrie o observație, lista NU se redesenează (GPS, actualizări de la dispecer
+// etc. o reconstruiau și caseta pierdea focusul în mijlocul scrisului) — redesenarea amânată se
+// face imediat ce iese din casetă.
+let renderDeferred = false;
+document.addEventListener('focusout', (e) => {
+  if (!e.target.classList || !e.target.classList.contains('obs-input')) return;
+  // mică întârziere: un tap pe „Trimite” / „Livrat” trebuie să-și termine click-ul înainte ca
+  // butonul să fie înlocuit de redesenare
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (renderDeferred && !(a && a.classList && a.classList.contains('obs-input'))){
+      renderDeferred = false;
+      render();
+    }
+  }, 300);
+});
+
 function render(){
   const root = document.getElementById('root');
+  const active = document.activeElement;
+  if (payload && active && active.classList && active.classList.contains('obs-input')){
+    renderDeferred = true;
+    return;
+  }
 
   if (!payload || !Array.isArray(payload.stops)){
     root.innerHTML = loadingRun ? `
@@ -697,19 +718,49 @@ function render(){
     btn.addEventListener('click', () => doCheckin(btn.dataset.checkin, btn));
   });
 
+  // 2026-12-10: observația se trimitea automat la 0,8 s după ultima tastă (texte pe jumătate
+  // la dispecer). Acum doar la „Trimite” sau Enter (Shift+Enter = rând nou); notes[id] ține
+  // ciorna netrimisă, ca o redesenare a listei să n-o piardă.
   stopsRoot.querySelectorAll('[data-obs-id]').forEach(ta => {
-    ta.addEventListener('input', () => {
-      const id = ta.dataset.obsId;
-      notes[id] = ta.value;
-      // debounced — an update per keystroke would be wasteful and could visibly flicker as
-      // each write echoes back through the snapshot listener while still typing
-      clearTimeout(noteSaveTimers[id]);
-      noteSaveTimers[id] = setTimeout(() => updateStopField(id, { observatii: ta.value }), 800);
+    const id = ta.dataset.obsId;
+    const card = ta.closest('[data-id]');
+    const btn = card && card.querySelector(`[data-obs-send="${id}"]`);
+    const status = card && card.querySelector(`[data-obs-status="${id}"]`);
+    const refresh = (justSent) => {
+      const dirty = ta.value.trim() !== sentObservatii(id).trim();
+      if (btn) btn.disabled = !dirty;
+      if (status){
+        status.className = 'note-status' + (dirty ? ' unsent' : (justSent ? ' sent' : ''));
+        status.textContent = dirty ? 'Netrimisă' : (justSent ? 'Trimisă ✓' : '');
+      }
+    };
+    const send = () => {
+      const val = ta.value.trim();
+      if (val === sentObservatii(id).trim()) return;
+      updateStopField(id, { observatii: val });
+      const stop = payload && payload.stops.find(s => String(s.id) === String(id));
+      if (stop) stop.observatii = val;
+      notes[id] = val;
+      ta.value = val;
+      refresh(true);
+      ta.blur();
+    };
+    ta.addEventListener('input', () => { notes[id] = ta.value; refresh(false); });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
     });
+    if (btn) btn.addEventListener('click', send);
+    refresh(false);
   });
 
   updateMapMarkers(); // no-op if the map hasn't been opened yet — keeps marker colors in sync with status once it has
   drawColoredRouteLine(); // no-op if the map hasn't been opened yet — keeps leg colors in sync with status once it has
+}
+
+/** Observația deja trimisă dispecerului pentru oprirea dată (valoarea sincronizată, nu ciorna). */
+function sentObservatii(id){
+  const stop = payload && Array.isArray(payload.stops) ? payload.stops.find(s => String(s.id) === String(id)) : null;
+  return (stop && stop.observatii) || '';
 }
 
 /** Local in-progress edit (if any) wins over the synced value — keeps the textarea from jumping back mid-typing if an unrelated snapshot arrives before the debounced write in updateStopField has gone out. */
@@ -743,6 +794,10 @@ function stopCardHtml(s, cardClass){
       <div class="obs-editor">
         <label class="obs-label">${ICONS.tag}Observații</label>
         <textarea class="obs-input" data-obs-id="${s.id}" rows="2" placeholder="ex: sunat, nu răspunde — revin mai târziu">${escapeHtml(getNoteValue(s))}</textarea>
+        <div class="note-actions">
+          <span class="note-status" data-obs-status="${s.id}"></span>
+          <button class="note-send-btn" data-obs-send="${s.id}" disabled>Trimite</button>
+        </div>
       </div>
       <div class="icon-row">
         ${s.phone ? `<a class="icon-btn" href="tel:${escapeHtml(s.phone)}" title="Sună">${ICONS.phone}</a>` : ''}

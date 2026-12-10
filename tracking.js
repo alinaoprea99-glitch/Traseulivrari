@@ -282,7 +282,8 @@ function updateStopField(fields){
     .catch(e => console.error('Nu am putut trimite răspunsul', e));
 }
 
-let noteSaveTimer = null;
+// Ultima observație TRIMISĂ (nu ce e în casetă acum) — butonul „Trimite” e activ doar când diferă.
+let sentClientNote = null;
 
 function wireActions(){
   const confirmBtn = document.getElementById('confirmBtn');
@@ -297,20 +298,35 @@ function wireActions(){
       updateStopField({ clientConfirmed: newVal });
     });
   }
+  // 2026-12-10: observația se trimitea automat la 0,8 s după ultima tastă — la orice pauză
+  // pleca un text pe jumătate (și o notificare către curier cu el). Acum se trimite doar la
+  // „Trimite” sau Enter (Shift+Enter = rând nou).
   const noteInput = document.getElementById('noteInput');
-  if (noteInput){
-    noteInput.addEventListener('input', () => {
-      const val = noteInput.value;
-      clearTimeout(noteSaveTimer);
-      noteSaveTimer = setTimeout(() => {
-        updateStopField({ clientNote: val });
-        const saved = document.getElementById('noteSaved');
-        if (saved){
-          saved.classList.add('show');
-          setTimeout(() => saved.classList.remove('show'), 1600);
-        }
-      }, 800);
+  const noteSendBtn = document.getElementById('noteSendBtn');
+  const noteStatus = document.getElementById('noteStatus');
+  if (noteInput && noteSendBtn){
+    sentClientNote = (stopData && stopData.clientNote) || '';
+    const refresh = (justSent) => {
+      const dirty = noteInput.value.trim() !== sentClientNote.trim();
+      noteSendBtn.disabled = !dirty;
+      noteStatus.className = 'note-status' + (dirty ? ' unsent' : (justSent ? ' sent' : ''));
+      noteStatus.textContent = dirty ? 'Netrimisă' : (justSent ? 'Trimisă ✓' : '');
+    };
+    const send = () => {
+      const val = noteInput.value.trim();
+      if (val === sentClientNote.trim()) return;
+      updateStopField({ clientNote: val });
+      sentClientNote = val;
+      if (stopData) stopData.clientNote = val;
+      noteInput.value = val;
+      refresh(true);
+      noteInput.blur();
+    };
+    noteInput.addEventListener('input', () => refresh(false));
+    noteInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
     });
+    noteSendBtn.addEventListener('click', send);
   }
 }
 
@@ -401,7 +417,10 @@ function shellHtml(data){
         <div class="note-editor">
           <label class="note-label">${ICONS.note}Observație pentru curier (opțional)</label>
           <textarea class="note-input" id="noteInput" rows="2" placeholder="ex: disponibil doar până la ora 15:00">${escapeHtml(data.clientNote || '')}</textarea>
-          <div class="note-saved" id="noteSaved">Salvat ✓</div>
+          <div class="note-actions">
+            <span class="note-status" id="noteStatus"></span>
+            <button class="note-send-btn" id="noteSendBtn" disabled>Trimite</button>
+          </div>
         </div>
       </div>
 

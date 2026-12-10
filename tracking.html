@@ -190,6 +190,14 @@ body{
 .note-saved{ font-size:11px; color:var(--ok); margin-top:5px; height:14px; opacity:0; transition:opacity .3s ease; }
 .note-saved.show{ opacity:1; }
 
+/* Observație trimisă explicit cu „Trimite” (sau Enter), nu salvată automat la fiecare pauză — 2026-12-10 */
+.note-actions{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; }
+.note-status{ font-size:11px; color:var(--ink-faint); min-height:14px; }
+.note-status.unsent{ color:var(--route); }
+.note-status.sent{ color:var(--ok); }
+.note-send-btn{ border:none; border-radius:var(--radius-sm); background:var(--route); color:#fff; font-family:inherit; font-size:13px; font-weight:650; padding:8px 18px; cursor:pointer; }
+.note-send-btn:disabled{ opacity:.35; cursor:default; }
+
 .section-label{
   font-size:11.5px; font-weight:700; letter-spacing:.05em;
   color:var(--ink-faint); text-transform:uppercase;

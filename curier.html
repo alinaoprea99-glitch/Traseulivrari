@@ -236,6 +236,14 @@ body{
 .obs-input::placeholder{ color:var(--ink-faint); }
 .obs-input:focus{ outline:none; border-color:var(--route); box-shadow:0 0 0 3px var(--route-ring); background:var(--surface); }
 
+/* Observație trimisă explicit cu „Trimite” (sau Enter), nu salvată automat la fiecare pauză — 2026-12-10 */
+.note-actions{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; }
+.note-status{ font-size:11px; color:var(--ink-faint); min-height:14px; }
+.note-status.unsent{ color:var(--route); }
+.note-status.sent{ color:var(--ok); }
+.note-send-btn{ border:none; border-radius:var(--radius-sm); background:var(--route); color:#fff; font-family:inherit; font-size:13px; font-weight:650; padding:8px 18px; cursor:pointer; }
+.note-send-btn:disabled{ opacity:.35; cursor:default; }
+
 .icon-row{ display:flex; gap:8px; margin:15px 0 0 46px; }
 .icon-btn{
   width:38px; height:38px; border-radius:50%;
