@@ -3684,6 +3684,15 @@ function renderRouteSummary(){
           de încasat total: <strong style="color:var(--ink);">${totalToCollect.toFixed(2)} lei</strong>
           ${cashToCollect > 0 ? ` · ramburs: <strong style="color:var(--warn);">${cashToCollect.toFixed(2)} lei</strong>` : ''}
         </div>` : `<div style="margin-bottom:8px;"></div>`}
+      <div style="padding-left:18px; margin:-4px 0 8px;">
+        <select class="swap-route-select" data-swap-from="${c.id}" title="Dă tot traseul acestui curier altuia (și invers, dacă și celălalt are traseu) — ordinea opririlor rămâne aceeași">
+          <option value="">⇄ Schimbă traseul cu…</option>
+          ${state.couriers.filter(o => o.id !== c.id && (o.active !== false || state.routes[o.id])).map(o => {
+            const n = state.routes[o.id] ? state.routes[o.id].order.length : 0;
+            return `<option value="${o.id}">${escapeHtml(o.name)} (${n ? n + ' opriri' : 'fără traseu'})</option>`;
+          }).join('')}
+        </select>
+      </div>
       <div class="route-stops" data-courier="${c.id}"></div>
     `;
     container.appendChild(block);
@@ -3762,9 +3771,104 @@ function renderRouteSummary(){
   container.querySelectorAll('[data-send-courier]').forEach(btn => {
     btn.addEventListener('click', () => showSendToCourierModal(parseInt(btn.dataset.sendCourier)));
   });
+  container.querySelectorAll('[data-swap-from]').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const toId = parseInt(sel.value);
+      if (Number.isNaN(toId)) return;
+      swapCourierRoutes(parseInt(sel.dataset.swapFrom), toId).catch(e => {
+        console.error('Schimbarea traseelor a eșuat', e);
+        showToast('Nu am putut schimba traseele: ' + (e.message || e), true);
+      });
+    });
+  });
 
   // Guarded — see the note on the equivalent line in renderCouriers().
   if (!applyingRemoteSnapshot) saveRoutesToStorage();
+}
+
+/**
+ * Schimbă traseele între doi curieri în întregime (cerut 2026-12-10): toate opririle lui A trec la
+ * B și invers (sau doar A → B, dacă B nu are traseu), fără realocare adresă cu adresă. Ordinea
+ * opririlor rămâne aceeași; se recalculează doar timpii/linia de la punctul de plecare și ora noului
+ * curier. Ce ține de CURIER (linkul trimis: courierRunId/stopIds/clientIds/deliveryDate) rămâne la
+ * curier — dacă traseele fuseseră deja trimise, fiecare curier primește automat noile opriri.
+ * Adresele mutate primesc lacăt (manuallyAssigned), ca „Recalculează trasee” să nu le mute înapoi.
+ */
+async function swapCourierRoutes(aId, bId){
+  const a = state.couriers.find(c => c.id === aId);
+  const b = state.couriers.find(c => c.id === bId);
+  if (!a || !b || aId === bId) return;
+  const routeA = state.routes[aId];
+  const routeB = state.routes[bId];
+  const nA = routeA ? routeA.order.length : 0;
+  const nB = routeB ? routeB.order.length : 0;
+  if (!nA && !nB) return;
+
+  const wasSent = !!((routeA && routeA.courierRunId) || (routeB && routeB.courierRunId));
+  const msg = nB
+    ? `Schimbi traseele între ${a.name} (${nA} opriri) și ${b.name} (${nB} opriri)?`
+    : `Dai tot traseul lui ${a.name} (${nA} opriri) către ${b.name}?`;
+  const sentNote = wasSent ? '\n\nTraseele fuseseră deja trimise — curierii vor primi automat noile opriri.' : '';
+  if (!confirm(msg + '\n\nOrdinea opririlor rămâne aceeași; se recalculează doar orele de la punctul de plecare al noului curier.' + sentNote)){
+    renderRouteSummary();
+    return;
+  }
+
+  // Adresele alocate curierilor (inclusiv cele fără loc încă în traseu), nu doar route.order.
+  const addrsA = state.addresses.filter(x => x.courierId === aId && !x.cancelled);
+  const addrsB = state.addresses.filter(x => x.courierId === bId && !x.cancelled);
+  addrsA.forEach(x => { x.courierId = bId; x.manuallyAssigned = true; });
+  addrsB.forEach(x => { x.courierId = aId; x.manuallyAssigned = true; });
+
+  // Câmpurile care țin de opriri se mută; cele care țin de curier (link trimis) rămân pe loc.
+  const CONTENT_FIELDS = ['order', 'frozenWindows', 'totalKm', 'totalMin', 'geometry', 'legGeometries', 'legDurationsMin', 'windows'];
+  const takeContent = r => {
+    const out = {};
+    CONTENT_FIELDS.forEach(f => { if (r && r[f] !== undefined) out[f] = r[f]; });
+    if (!out.order) out.order = [];
+    return out;
+  };
+  const contentA = takeContent(routeA);
+  const contentB = takeContent(routeB);
+  const runFields = r => {
+    const out = {};
+    if (!r) return out;
+    Object.keys(r).forEach(k => { if (!CONTENT_FIELDS.includes(k)) out[k] = r[k]; });
+    return out;
+  };
+  const newA = { totalKm: 0, totalMin: 0, geometry: null, legDurationsMin: [], ...runFields(routeA), ...contentB };
+  const newB = { totalKm: 0, totalMin: 0, geometry: null, legDurationsMin: [], ...runFields(routeB), ...contentA };
+  state.routes[aId] = newA;
+  state.routes[bId] = newB;
+  // Salvăm imediat: recalculul de mai jos așteaptă după OSRM, iar între timp ecoul onSnapshot poate
+  // înlocui state.routes cu copii noi — de aceea reatașăm obiectele noastre după recalcul.
+  saveAddressesToStorage();
+  saveRoutesToStorage();
+
+  showToast('Recalculez orele pentru traseele schimbate…');
+  for (const [courier, route] of [[a, newA], [b, newB]]){
+    if (route.order.length) await recomputeRouteFixedOrder(courier, route);
+  }
+  state.routes[aId] = newA;
+  state.routes[bId] = newB;
+
+  // Sincronizare înainte de ștergerea unui traseu rămas gol — ca un curier care îl avea deja
+  // deschis să-l vadă golit (aceeași logică ca la moveAddressToCourier/cancelStop).
+  [aId, bId].forEach(cid => {
+    syncRouteToCourierIfSent(cid);
+    const r = state.routes[cid];
+    if (r && !r.order.length) delete state.routes[cid];
+  });
+
+  saveAddressesToStorage();
+  renderAddresses();
+  renderCouriers();
+  renderRouteSummary();
+  redrawMap();
+  updateMapTopBar();
+  updateExportButtonsState();
+  pushHistorySnapshot();
+  showToast(nB ? `Traseele lui ${a.name} și ${b.name} au fost schimbate.` : `Traseul lui ${a.name} a trecut la ${b.name}.`);
 }
 
 function renderBulkMoveBar(container){
