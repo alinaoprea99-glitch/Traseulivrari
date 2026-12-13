@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Planificator trasee curieri</title>
 
+<link rel="icon" type="image/svg+xml" href="icons/routyx-mark.svg">
 <link rel="manifest" href="manifest.webmanifest?v=2">
 <meta name="theme-color" content="#2D6A4F">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
@@ -13,6 +14,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Crăița">
 
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" />
@@ -67,7 +70,7 @@
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;height:100%;}
 body{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:'Sora',-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
   -webkit-font-smoothing:antialiased;
   background:var(--paper);
   color:var(--ink);
@@ -79,19 +82,151 @@ body{
 }
 
 .app{
-  display:grid;
-  grid-template-columns: 480px 1fr;
+  --brand-ink:#1C2326;
+  --brand-ink-2:#262F33;
+  --brand-orange:#F2602D;
+  --brand-orange-dark:#C2410C;
+  --brand-font:'Sora',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  display:flex;
   height:100vh;
+  height:100dvh;
+}
+
+/* ===== MENIU (RAIL) ===== */
+.rail{
+  width:76px; flex-shrink:0;
+  background:var(--brand-ink);
+  display:flex; flex-direction:column; align-items:center; gap:4px;
+  padding:16px 0;
+  font-family:var(--brand-font);
+}
+.rail-logo{
+  width:44px; height:44px;
+  display:flex; align-items:center; justify-content:center;
+  margin-bottom:14px;
+}
+.rail-btn{
+  width:62px; padding:8px 0; border:0; border-radius:12px;
+  background:transparent; color:#C9D0D3;
+  display:flex; flex-direction:column; align-items:center; gap:4px;
+  font-family:inherit; font-size:10.5px; cursor:pointer;
+  transition:background .15s, color .15s;
+}
+.rail-btn:hover{background:var(--brand-ink-2); color:#fff;}
+.rail-btn.active{background:var(--brand-ink-2); color:#fff;}
+.rail-btn.active svg{color:var(--brand-orange);}
+.rail-btn:focus-visible{outline:2px solid var(--brand-orange); outline-offset:2px;}
+.rail-spacer{flex:1;}
+
+.workspace{flex:1; min-width:0; display:flex; flex-direction:column;}
+
+/* ===== BARA DE SUS ===== */
+.topbar{
+  display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px;
+  padding:10px 20px;
+  background:var(--surface);
+  border-bottom:1px solid var(--line-soft);
+  font-family:var(--brand-font);
+  flex-shrink:0;
+}
+.topbar-date{display:flex; flex-direction:column; gap:1px;}
+.topbar-kicker{font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft);}
+.topbar-day{font-size:15px; font-weight:600; color:var(--brand-ink);}
+.day-steps{list-style:none; margin:0 auto; padding:0; display:flex; flex-wrap:wrap; gap:6px;}
+.day-step{
+  display:flex; align-items:center; gap:6px;
+  padding:6px 11px 6px 7px; border-radius:999px;
+  border:1px solid var(--line); background:var(--surface); color:var(--ink-soft);
+  font-family:inherit; font-size:12px; font-weight:600; cursor:pointer;
+}
+.day-step .ds-dot{
+  width:18px; height:18px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  font-size:10.5px; background:#1C23260F; color:var(--ink-soft);
+}
+.day-step .ds-sub{font-weight:400;}
+.day-step.done{background:#E8F3ED; border-color:#2E6B4F33; color:#2E6B4F;}
+.day-step.done .ds-dot{background:#2E6B4F; color:#fff;}
+.day-step.current{background:#FFF1EB; border-color:var(--brand-orange); color:#9A3412;}
+.day-step.current .ds-dot{background:var(--brand-orange-dark); color:#fff;}
+.day-step:hover{border-color:var(--brand-ink);}
+.topbar-actions{position:relative; display:flex; gap:8px;}
+.icon-btn{
+  width:38px; height:38px; border-radius:10px;
+  border:1px solid var(--line); background:var(--surface);
+  font-size:18px; line-height:1; color:var(--brand-ink); cursor:pointer;
+}
+.icon-btn:hover{border-color:var(--brand-ink);}
+.more-menu{
+  position:absolute; right:0; top:44px; z-index:1500;
+  min-width:280px; padding:6px;
+  background:var(--surface); border:1px solid var(--line); border-radius:12px;
+  box-shadow:var(--shadow-2);
+  display:flex; flex-direction:column;
+}
+.more-menu[hidden]{display:none;}
+.more-menu-label{font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-soft); padding:8px 10px 4px;}
+.more-menu button{
+  text-align:left; border:0; background:none; border-radius:8px;
+  padding:9px 10px; font-family:inherit; font-size:13px; color:var(--ink); cursor:pointer;
+}
+.more-menu button:hover{background:var(--surface-2);}
+.more-menu button.danger{color:var(--danger);}
+.more-menu button.danger:hover{background:var(--danger-soft);}
+
+/* ===== CIFRELE ZILEI ===== */
+.kpi-strip{
+  display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px;
+  padding:10px 20px; flex-shrink:0;
+  font-family:var(--brand-font);
+  border-bottom:1px solid var(--line-soft);
+}
+.kpi-strip:empty{display:none;}
+.kpi{background:var(--surface); border:1px solid var(--line-soft); border-radius:12px; padding:9px 13px; display:flex; flex-direction:column; gap:3px; min-width:0;}
+.kpi-label{font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.kpi-value{font-size:19px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--brand-ink);}
+.kpi-value small{font-size:12px; font-weight:500; color:var(--ink-soft);}
+.kpi-bar{height:4px; border-radius:2px; background:#1C23260F; overflow:hidden;}
+.kpi-bar span{display:block; height:100%;}
+
+.work-area{flex:1; min-height:0; display:flex;}
+.app.panel-collapsed .sidebar{display:none;}
+
+.map-collapse-btn{
+  position:absolute; left:14px; bottom:14px; z-index:600;
+  width:38px; height:38px; border-radius:10px;
+  border:1px solid var(--line); background:var(--surface); color:var(--brand-ink);
+  display:flex; align-items:center; justify-content:center; cursor:pointer;
+  box-shadow:var(--shadow-2);
+}
+/* „Mesaje clienți” și „Export” se deschid din pașii zilei (bara de sus) — butoanele rămân în
+   pagină, ascunse, pentru că pașii le apasă pe ele și updateExportButtonsState le activează. */
+.map-actions{display:none;}
+.map-actions .btn{box-shadow:var(--shadow-2); font-family:var(--brand-font);}
+.courier-live{
+  display:flex; align-items:center; gap:6px; white-space:nowrap; width:max-content;
+  transform:translate(-11px, -11px);
+}
+.courier-live .cl-dot{
+  flex-shrink:0;
+  width:22px; height:22px; border-radius:50%; border:3px solid #fff; box-sizing:border-box;
+  box-shadow:0 0 0 6px var(--cl-ring), 0 2px 6px rgba(0,0,0,.3);
+}
+.courier-live .cl-label{
+  font-family:var(--brand-font); font-size:11.5px; font-weight:600; color:#fff;
+  padding:3px 9px; border-radius:999px; box-shadow:0 2px 6px rgba(0,0,0,.25);
 }
 
 /* ===== SIDEBAR ===== */
 .sidebar{
+  width:460px; flex-shrink:0;
   border-right:1px solid var(--line);
   display:flex;
   flex-direction:column;
   background:var(--paper);
   overflow:hidden;
 }
+.sidebar .tabs{display:none;}
 
 .brand{
   padding:20px 22px 16px;
@@ -104,20 +239,20 @@ body{
   gap:8px;
 }
 .brand-mark .num{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-weight:700;
   font-size:22px;
   color:var(--route);
   letter-spacing:-0.02em;
 }
 .brand-mark .label{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-weight:600;
   font-size:18px;
   letter-spacing:-0.01em;
 }
 .brand-sub{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   color:var(--ink-soft);
   text-transform:uppercase;
@@ -134,7 +269,7 @@ body{
   flex:1;
   padding:11px 0;
   text-align:center;
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   text-transform:uppercase;
   letter-spacing:0.05em;
@@ -162,7 +297,7 @@ body{
   border-bottom:1px solid var(--line-soft);
 }
 .section-title{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   text-transform:uppercase;
   letter-spacing:0.07em;
@@ -175,7 +310,7 @@ body{
 
 /* ---- buttons ---- */
 .btn{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-weight:600;
   font-size:13px;
   padding:9px 14px;
@@ -262,7 +397,7 @@ input[type=file]{display:none;}
   border:none;
   background:none;
   color:var(--ink-soft);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11px;
   font-weight:600;
   cursor:pointer;
@@ -277,7 +412,7 @@ input[type=file]{display:none;}
   padding:7px 10px;
   border:1px solid var(--line);
   border-radius:var(--radius);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:12.5px;
   background:var(--white);
   color:var(--ink);
@@ -298,7 +433,7 @@ input[type=file]{display:none;}
   border:1px solid var(--line);
   background:var(--white);
   color:var(--ink-soft);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11px;
   font-weight:600;
   padding:5px 11px;
@@ -325,7 +460,7 @@ input[type=file]{display:none;}
   padding:8px 10px;
   border:1px solid var(--line);
   border-radius:var(--radius);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:13px;
   background:var(--white);
   color:var(--ink);
@@ -383,7 +518,7 @@ input[type=file]{display:none;}
   flex:1;
 }
 .courier-confirmed-badge{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10px;
   font-weight:600;
   color:var(--depot);
@@ -394,6 +529,14 @@ input[type=file]{display:none;}
   flex-shrink:0;
 }
 .courier-body{padding:10px 12px;}
+.courier-head label{white-space:nowrap;}
+.courier-summary{display:none; flex-wrap:wrap; gap:4px 12px; padding:0 12px 10px 33px; font-size:11.5px; color:var(--ink-soft); font-variant-numeric:tabular-nums;}
+.courier-summary .cs-start{flex-basis:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.courier-card.collapsed .courier-summary{display:flex;}
+.courier-card.collapsed .courier-body{display:none;}
+.courier-card.collapsed .courier-head{border-bottom:0;}
+.courier-toggle .row-chevron{transition:transform .15s;}
+.courier-card:not(.collapsed) .courier-toggle .row-chevron{transform:rotate(180deg);}
 .courier-point-block{
   padding-bottom:10px;
   margin-bottom:10px;
@@ -413,14 +556,14 @@ input[type=file]{display:none;}
 }
 .stat{flex:1;}
 .stat .stat-num{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-weight:700;
   font-size:17px;
   display:block;
   line-height:1.1;
 }
 .stat .stat-label{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:9.5px;
   text-transform:uppercase;
   color:var(--ink-soft);
@@ -494,7 +637,7 @@ input[type=file]{display:none;}
 }
 .rs-row-actions{margin-top:6px;}
 .rs-courier-select{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11px;
   font-weight:600;
   padding:3px 6px;
@@ -505,7 +648,7 @@ input[type=file]{display:none;}
   max-width:100%;
 }
 .swap-route-select{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11px;
   padding:3px 6px;
   border:1px dashed var(--line);
@@ -538,6 +681,108 @@ input[type=file]{display:none;}
 .rs-order-btn:hover:not(:disabled){border-color:var(--route); color:var(--route);}
 .rs-order-btn:disabled{opacity:0.3; cursor:not-allowed;}
 
+/* ===== RAPOARTE ===== */
+.reports-view{display:none; flex:1; min-height:0; overflow-y:auto; padding:18px 24px 32px; font-family:var(--brand-font);}
+.app.view-reports .reports-view{display:block;}
+.app.view-reports .work-area, .app.view-reports #kpiStrip{display:none;}
+.reports-head{display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:12px; margin-bottom:14px;}
+.reports-title{margin:0; font-size:22px; font-weight:700; color:var(--brand-ink);}
+.reports-status{font-size:12px; color:var(--ink-soft); margin-top:3px;}
+.reports-actions{display:flex; gap:8px;}
+.reports-kpis{padding:0; border:0; margin-bottom:14px;}
+.reports-card{background:var(--surface); border:1px solid var(--line-soft); border-radius:14px; padding:14px 16px; margin-bottom:14px;}
+.reports-card-head{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;}
+.reports-card-title{margin:0 0 10px; font-size:15px; font-weight:600;}
+.reports-card-head .reports-card-title{margin:0;}
+.reports-month-label{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--ink-soft);}
+.reports-month-label select{font-family:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--white); color:var(--ink);}
+.reports-card-head + .reports-table-wrap{margin-top:10px;}
+.reports-table-wrap{overflow-x:auto;}
+.reports-table{width:100%; border-collapse:collapse; font-size:13px; min-width:640px; font-variant-numeric:tabular-nums;}
+.reports-table th, .reports-table td{padding:9px 10px; text-align:right; border-top:1px solid var(--line-soft); white-space:nowrap;}
+.reports-table th:first-child{text-align:left;}
+.reports-table thead th{border-top:0; font-size:11px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--ink-soft);}
+.reports-table tbody th{font-weight:600;}
+.reports-table tfoot th, .reports-table tfoot td{font-weight:700; border-top:2px solid var(--line);}
+.reports-empty{text-align:left !important; color:var(--ink-soft);}
+.rep-dot{display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; vertical-align:0;}
+.mobile-only{display:none !important;}
+@media (max-width: 880px){ .mobile-only{display:block !important;} .reports-actions .mobile-only{display:inline-flex !important;} }
+.reports-note{font-size:11.5px; color:var(--ink-soft); line-height:1.5; max-width:760px;}
+@media (max-width: 880px){
+  .reports-view{padding:14px 12px 24px;}
+}
+
+/* ===== RÂNDURI COMPACTE (Comenzi / Trasee) ===== */
+.addr-list{padding:8px 14px 18px;}
+.addr-item, .route-stop-item{
+  display:block; padding:0; gap:0;
+  border:1px solid var(--line-soft); border-radius:10px;
+  margin-bottom:4px; box-shadow:none; background:var(--white);
+  transition:border-color .15s, box-shadow .15s;
+}
+.addr-item:hover, .route-stop-item:hover{transform:none; border-color:var(--line); box-shadow:var(--shadow-1);}
+.addr-item.open, .route-stop-item.open{border-color:var(--ink-soft); box-shadow:var(--shadow-2);}
+.addr-item.addr-delivered, .route-stop-item.addr-delivered{background:var(--white); border-color:var(--line-soft);}
+.addr-item.addr-delivered .row-title, .route-stop-item.addr-delivered .row-title{color:var(--ink-soft);}
+.addr-item.addr-delivery-failed, .route-stop-item.addr-delivery-failed{background:#FFF7F5; border-color:#F3C9BF;}
+.route-stop-item.drag-over{border-color:var(--route); background:var(--route-soft);}
+.row-summary{
+  display:flex; align-items:center; gap:8px;
+  padding:7px 10px; min-height:44px; cursor:pointer; border-radius:10px;
+}
+.row-summary:focus-visible{outline:2px solid var(--ink); outline-offset:-2px;}
+.row-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:1px;}
+.row-title{font-weight:600; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--ink);}
+.row-sub{font-size:11px; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.row-confirmed{color:var(--depot); font-weight:700;}
+.row-note-ind svg{width:11px; height:11px; vertical-align:-1px; color:var(--warn);}
+.row-window{
+  font-size:11px; font-variant-numeric:tabular-nums; color:var(--ink);
+  white-space:nowrap; flex-shrink:0;
+}
+.row-window.warn{color:var(--warn); background:var(--warn-soft); padding:2px 6px; border-radius:999px; font-weight:600;}
+.row-amount{font-size:11.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; flex-shrink:0; min-width:44px; text-align:right;}
+.row-amount.cod{color:var(--warn);}
+.row-courier{
+  display:inline-flex; align-items:center; gap:5px; flex-shrink:0;
+  font-size:11px; font-weight:600; color:var(--ink); white-space:nowrap;
+  max-width:96px; overflow:hidden; text-overflow:ellipsis;
+}
+.row-courier-dot{width:8px; height:8px; border-radius:50%; background:var(--c); flex-shrink:0;}
+.row-courier.none{color:var(--ink-soft); font-weight:500;}
+.row-tag{font-size:10.5px; font-weight:600; padding:2px 7px; border-radius:999px; background:var(--line-soft); color:var(--ink-soft); white-space:nowrap; flex-shrink:0;}
+.row-tag.warn{background:var(--warn-soft); color:var(--warn);}
+.row-tag.err{background:var(--danger-soft); color:var(--danger);}
+.row-chevron{flex-shrink:0; color:var(--ink-faint); transition:transform .15s;}
+.open > .row-summary .row-chevron{transform:rotate(180deg);}
+.row-details{display:none; padding:2px 12px 12px 44px; font-size:12.5px;}
+.open > .row-details{display:block;}
+.row-details .addr-window-chip{margin-top:2px;}
+.addr-item .row-summary .addr-badge{margin-top:0; width:22px; height:22px; font-size:10.5px;}
+.addr-item .row-summary .addr-remove{flex-shrink:0;}
+.rs-done-badge{
+  width:26px; height:22px; border-radius:6px; flex-shrink:0;
+  background:var(--c); color:#fff; font-size:13px; font-weight:700;
+  display:flex; align-items:center; justify-content:center;
+}
+.rs-done-badge.failed{background:var(--danger);}
+.route-stop-item .rs-order-buttons{flex-direction:row; gap:2px;}
+
+/* ---- antetul fiecărui curier din Trasee ---- */
+.route-group{margin-bottom:16px;}
+.route-group-head{display:flex; align-items:center; gap:8px; margin-bottom:4px;}
+.rg-titles{flex:1; min-width:0; display:flex; flex-direction:column; gap:1px;}
+.rg-name{font-weight:600; font-size:13.5px;}
+.rg-meta{font-size:11px; color:var(--ink-soft); font-variant-numeric:tabular-nums;}
+.rg-progress{width:56px; height:5px; border-radius:3px; background:#1C23260F; overflow:hidden; flex-shrink:0;}
+.rg-progress span{display:block; height:100%;}
+.send-courier-btn.sent{border-color:#2E6B4F55; background:#E8F3ED; color:#2E6B4F;}
+.send-courier-btn.sent:hover{background:#2E6B4F; border-color:#2E6B4F; color:#fff;}
+.rg-sub{display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--ink-soft); margin:0 0 8px 17px; font-variant-numeric:tabular-nums;}
+.rg-sub strong{color:var(--ink);}
+.rg-sub strong.cod{color:var(--warn);}
+
 .bulk-move-bar{
   display:flex;
   align-items:center;
@@ -549,7 +794,7 @@ input[type=file]{display:none;}
   border-radius:var(--radius);
 }
 .bulk-move-count{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   font-weight:600;
   color:var(--ink);
@@ -558,7 +803,7 @@ input[type=file]{display:none;}
 .bulk-move-input{
   flex:1;
   min-width:0;
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:12.5px;
   padding:6px 9px;
   border:1px solid var(--line);
@@ -569,7 +814,7 @@ input[type=file]{display:none;}
 .bulk-move-input:focus{outline:2px solid var(--route); outline-offset:-1px; border-color:var(--route);}
 
 .addr-item .addr-badge{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10px;
   font-weight:600;
   color:var(--white);
@@ -581,7 +826,7 @@ input[type=file]{display:none;}
   margin-top:1px;
 }
 .rs-pos-input{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   font-weight:700;
   color:var(--white);
@@ -600,7 +845,7 @@ input[type=file]{display:none;}
 .addr-item .addr-text{flex:1; min-width:0;}
 .addr-item .addr-main{font-weight:500;}
 .addr-item .addr-status{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:9.5px;
   color:var(--ink-soft);
   margin-top:2px;
@@ -613,7 +858,7 @@ input[type=file]{display:none;}
   border:1px solid var(--warn);
   background:none;
   color:var(--warn);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:9.5px;
   text-transform:uppercase;
   letter-spacing:0.03em;
@@ -634,7 +879,7 @@ input[type=file]{display:none;}
 .addr-sub-addr svg{width:12px; height:12px; flex-shrink:0; margin-top:1.5px; color:var(--ink-faint);}
 .addr-item .addr-payment-chip{
   display:inline-block;
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10px;
   font-weight:600;
   color:var(--ink);
@@ -651,7 +896,7 @@ input[type=file]{display:none;}
   display:inline-flex;
   align-items:center;
   gap:4px;
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   font-weight:600;
   color:var(--depot);
@@ -710,7 +955,7 @@ input[type=file]{display:none;}
   border:none;
   background:none;
   color:var(--route);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11.5px;
   font-weight:600;
   cursor:pointer;
@@ -724,7 +969,7 @@ input[type=file]{display:none;}
   font-weight:500;
 }
 .addr-courier-select{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11px;
   font-weight:600;
   padding:3px 6px;
@@ -779,7 +1024,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 @keyframes modalIn{ from{ opacity:0; transform:scale(0.96) translateY(6px); } to{ opacity:1; transform:scale(1) translateY(0); } }
 @media (prefers-reduced-motion: reduce){ .modal-overlay, .modal-box{ animation:none; } }
 .modal-title{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-weight:600;
   font-size:15px;
   margin-bottom:14px;
@@ -789,7 +1034,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   border:1px solid var(--route);
   background:var(--route-soft);
   color:var(--warn);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:11.5px;
   font-weight:600;
   cursor:pointer;
@@ -824,7 +1069,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   padding:8px 10px;
   border:1px solid var(--line);
   border-radius:var(--radius);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   background:var(--white);
   color:var(--ink-soft);
@@ -841,7 +1086,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 .verified-db-text{flex:1; min-width:0;}
 .verified-db-addr{font-size:12.5px; font-weight:500;}
 .verified-db-coords{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   color:var(--ink-soft);
   margin-top:2px;
@@ -874,7 +1119,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   padding:5px 8px;
   border:1px solid var(--line);
   border-radius:var(--radius-sm);
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:12.5px;
   font-weight:600;
   background:var(--white);
@@ -882,7 +1127,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 }
 .gm-name-input:focus{outline:2px solid var(--route); outline-offset:-1px; border-color:var(--route);}
 .gm-phone{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   color:var(--ink-soft);
   white-space:nowrap;
@@ -932,7 +1177,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 }
 .action-bar .btn{flex:1;}
 .action-bar-label{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif;
+  font-family:inherit;
   font-size:10.5px;
   font-weight:600;
   text-transform:uppercase;
@@ -941,10 +1186,17 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 }
 
 /* ===== MAP ===== */
-.map-wrap{position:relative; height:100%;}
+.map-wrap{position:relative; height:100%; flex:1; min-width:0;}
 #map{width:100%; height:100%; background:var(--line-soft);}
 
-.map-legend{
+.map-title-chip .map-legend{
+  position:static; margin-top:8px; padding:8px 0 0; border:0; border-top:1px solid var(--line-soft);
+  border-radius:0; box-shadow:none; background:none; max-width:none; min-width:220px;
+}
+.map-legend .lg-row label{display:flex; align-items:center; gap:7px; flex:1; cursor:pointer;}
+.map-legend .lg-key{display:flex; gap:10px; margin-top:6px; padding-top:6px; border-top:1px solid var(--line-soft); color:var(--ink-soft); font-size:10.5px;}
+.map-legend .lg-key span{display:flex; align-items:center; gap:4px;}
+.map-legend-old{
   position:absolute;
   bottom:18px; left:18px;
   /* Fără backdrop-filter (blur) — direct deasupra hărții WebGL live, browserul ar trebui să
@@ -964,7 +1216,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 .map-legend .lg-row:last-child{margin-bottom:0;}
 .map-legend .lg-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
 .map-legend .lg-name{font-weight:500;}
-.map-legend .lg-dist{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;color:var(--ink-soft); margin-left:auto; font-size:10.5px;}
+.map-legend .lg-dist{font-family:inherit; font-variant-numeric:tabular-nums;color:var(--ink-soft); margin-left:auto; font-size:10.5px;}
 
 .map-top-bar{
   position:absolute;
@@ -976,6 +1228,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   pointer-events:none;
 }
 .map-title-chip{
+  font-family:var(--brand-font);
   /* Vezi comentariul din .map-legend — fără backdrop-filter peste harta WebGL live. */
   background:color-mix(in srgb, var(--surface) 97%, transparent);
   border:1px solid var(--line);
@@ -984,8 +1237,8 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   box-shadow:var(--shadow-2);
   pointer-events:auto;
 }
-.map-title-chip .mt-title{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif; font-weight:600; font-size:13.5px;}
-.map-title-chip .mt-sub{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; font-size:10px; color:var(--ink-soft); margin-top:2px;}
+.map-title-chip .mt-title{font-family:inherit; font-weight:600; font-size:13.5px;}
+.map-title-chip .mt-sub{font-family:inherit; font-variant-numeric:tabular-nums; font-size:10px; color:var(--ink-soft); margin-top:2px;}
 
 .toast{
   position:fixed;
@@ -1023,14 +1276,14 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 .toast-action:hover{background:rgba(255,255,255,0.18);}
 
 /* leaflet popup tweak */
-.leaflet-popup-content-wrapper{border-radius:var(--radius-sm); font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI',Roboto,sans-serif; box-shadow:var(--shadow-2);}
+.leaflet-popup-content-wrapper{border-radius:var(--radius-sm); font-family:inherit; box-shadow:var(--shadow-2);}
 .leaflet-popup-content{font-size:12.5px; margin:9px 12px;}
 .stop-popup .sp-title{font-weight:600; margin-bottom:2px;}
 .stop-popup .sp-name{font-weight:600; font-size:12.5px; margin-bottom:2px;}
-.stop-popup .sp-meta{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; font-size:10.5px; color:var(--ink-soft); display:flex; align-items:flex-start; gap:5px;}
+.stop-popup .sp-meta{font-family:inherit; font-variant-numeric:tabular-nums; font-size:10.5px; color:var(--ink-soft); display:flex; align-items:flex-start; gap:5px;}
 .stop-popup .sp-meta svg{width:11px; height:11px; flex-shrink:0; margin-top:1.5px; color:var(--ink-faint);}
 .stop-popup .sp-payment{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   font-weight:600;
   color:var(--warn);
@@ -1041,7 +1294,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
   margin-top:4px;
 }
 .stop-popup .sp-window{
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:10.5px;
   font-weight:600;
   color:var(--depot);
@@ -1071,7 +1324,7 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 
 .loading-row{
   display:flex; align-items:center; gap:8px;
-  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;
+  font-family:inherit; font-variant-numeric:tabular-nums;
   font-size:11px;
   color:var(--ink-soft);
   padding:8px 0;
@@ -1087,10 +1340,16 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 ::-webkit-scrollbar-thumb:hover{background:var(--ink-soft);}
 
 @media (max-width: 880px){
-  .app{grid-template-columns:1fr;}
-  .sidebar{height:100vh;}
-  .map-wrap{height:0; overflow:visible;}
-  #map, .map-top-bar, #mapLegend{display:none;}
+  .rail{display:none;}
+  .sidebar{width:100%; border-right:0;}
+  .sidebar .tabs{display:flex;}
+  .app.panel-collapsed .sidebar{display:flex;}
+  .map-wrap{flex:0; width:0; height:0; overflow:visible;}
+  #map, .map-top-bar, #mapLegend, .map-collapse-btn{display:none;}
+  .day-steps{margin:0; flex-wrap:nowrap; overflow-x:auto; width:100%; order:3; padding-bottom:2px;}
+  .day-step{white-space:nowrap;}
+  .topbar{padding:8px 12px;}
+  .kpi-strip{grid-template-columns:repeat(2, minmax(0, 1fr)); padding:8px 12px;}
 }
 </style>
 </head>
@@ -1116,26 +1375,86 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
 
 <div class="app" id="appRoot" style="display:none;">
 
-  <!-- ============ SIDEBAR ============ -->
-  <div class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">
-        <span class="num">01</span>
-        <span class="label">Trasee curieri</span>
-      </div>
-      <div class="brand-sub" id="dateStamp">Manifest de livrare</div>
-      <div style="display:flex; gap:6px; margin-top:8px;">
-        <button class="btn btn-ghost btn-sm" id="logoutBtn" style="flex:1;" title="Deconectare">Deconectare</button>
-        <button class="btn btn-ghost btn-sm" id="resetBtn" style="flex:1; color:var(--danger); border-color:var(--line);" title="Șterge curieri, adrese și trasee — pornește o zi nouă de la zero">Resetează tot</button>
-      </div>
-      <button class="btn btn-ghost btn-sm btn-block" id="enableNotifBtn" style="display:none; margin-top:6px;">🔔 Activează notificările</button>
-    </div>
+  <!-- ============ MENIU (RAIL) ============ -->
+  <nav class="rail" aria-label="Meniu principal">
+    <div class="rail-logo" title="Routyx"><svg width="34" height="34" viewBox="0 0 32 32" role="img" aria-label="Routyx"><path d="M7.5 26.5V8.5a3.5 3.5 0 0 1 3.5-3.5h9a3.5 3.5 0 0 1 3.5 3.5v3.6a3.5 3.5 0 0 1-3.5 3.5h-7.2l8.4 8.2" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.5" cy="27.4" r="3.3" fill="#7FC4A0"/><circle cx="25.4" cy="27.2" r="3.3" fill="#F2602D"/></svg></div>
+    <button class="rail-btn" data-panel="panel-trasee"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>Trasee</span></button>
+    <button class="rail-btn" data-panel="panel-adrese"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Comenzi</span></button>
+    <button class="rail-btn active" data-panel="panel-curieri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18.5 14.8c1.7.8 2.7 2.6 3 5.2"/></svg><span>Curieri</span></button>
+    <button class="rail-btn" id="historyBtn" title="Istoric trasee generate"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg><span>Istoric</span></button>
+    <button class="rail-btn" id="reportsRailBtn" title="Rapoarte lunare și pe curieri"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Rapoarte</span></button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" id="enableNotifBtn" style="display:none;" title="Activează notificările"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg><span>Notificări</span></button>
+    <button class="rail-btn" id="logoutBtn" title="Deconectare"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Ieșire</span></button>
+  </nav>
 
-    <div class="tabs">
-      <button class="tab active" data-panel="panel-curieri">Curieri</button>
-      <button class="tab" data-panel="panel-adrese">Adrese</button>
-      <button class="tab" data-panel="panel-trasee">Trasee</button>
-    </div>
+  <div class="workspace">
+    <!-- ============ BARA DE SUS ============ -->
+    <header class="topbar">
+      <div class="topbar-date">
+        <span class="topbar-kicker">Livrare pentru</span>
+        <span class="topbar-day" id="dateStamp">—</span>
+      </div>
+      <ol class="day-steps" id="daySteps" aria-label="Pașii zilei"></ol>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="moreMenuBtn" aria-label="Mai multe acțiuni" aria-haspopup="true" aria-expanded="false" title="Salvare/încărcare stare, recuperare din Excel, resetări">⋯</button>
+        <div class="more-menu" id="moreMenu" role="menu" hidden>
+          <button role="menuitem" class="mobile-only" id="reportsMenuBtn">Rapoarte</button>
+          <div class="more-menu-label">Backup local</div>
+          <button role="menuitem" id="saveStateBtn">Salvează starea într-un fișier</button>
+          <button role="menuitem" id="loadStateBtn">Încarcă o stare salvată</button>
+          <button role="menuitem" id="importExcelExportBtn">Recuperează dintr-un Excel exportat anterior</button>
+          <div class="more-menu-label">Resetări</div>
+          <button role="menuitem" class="danger" id="resetRoutesBtn">Resetează traseele</button>
+          <button role="menuitem" class="danger" id="resetAddressesBtn">Resetează adresele</button>
+          <button role="menuitem" class="danger" id="resetCouriersBtn">Resetează curierii</button>
+          <button role="menuitem" class="danger" id="resetBtn">Resetează tot (zi nouă de la zero)</button>
+        </div>
+        <input type="file" id="loadStateInput" accept="application/json" style="display:none;">
+        <input type="file" id="importExcelExportInput" accept=".xlsx,.xls" style="display:none;">
+      </div>
+    </header>
+
+    <section class="kpi-strip" id="kpiStrip" aria-label="Pe scurt azi"></section>
+
+    <!-- ============ RAPOARTE ============ -->
+    <section class="reports-view" id="reportsView" aria-label="Rapoarte">
+      <div class="reports-head">
+        <div>
+          <h1 class="reports-title">Rapoarte</h1>
+          <div class="reports-status" id="reportsStatus">—</div>
+        </div>
+        <div class="reports-actions">
+          <button class="btn btn-ghost btn-sm mobile-only" id="reportsBackBtn">← Înapoi</button>
+          <button class="btn btn-ghost btn-sm" id="reportsRefreshBtn">Actualizează</button>
+          <button class="btn btn-primary btn-sm" id="reportsExportBtn">Exportă Excel</button>
+        </div>
+      </div>
+      <div class="kpi-strip reports-kpis" id="reportsKpis"></div>
+      <div class="reports-card">
+        <h2 class="reports-card-title">Pe luni</h2>
+        <div class="reports-table-wrap"><table class="reports-table" id="reportsMonthTable"></table></div>
+      </div>
+      <div class="reports-card">
+        <div class="reports-card-head">
+          <h2 class="reports-card-title">Pe curieri</h2>
+          <label class="reports-month-label">Perioada
+            <select id="reportsMonthSelect"></select>
+          </label>
+        </div>
+        <div class="reports-table-wrap"><table class="reports-table" id="reportsCourierTable"></table></div>
+      </div>
+      <p class="reports-note">Km = distanța pe drum până la fiecare oprire livrată sau nelivrată, după traseul calculat (fără drumul de întoarcere). Valoarea livrată include toate metodele de plată; ramburs = numerar încasat de curier.</p>
+    </section>
+
+    <div class="work-area">
+      <!-- ============ PANOU ============ -->
+      <div class="sidebar">
+        <div class="tabs">
+          <button class="tab" data-panel="panel-trasee">Trasee</button>
+          <button class="tab" data-panel="panel-adrese">Comenzi</button>
+          <button class="tab active" data-panel="panel-curieri">Curieri</button>
+        </div>
 
     <!-- TAB: CURIERI -->
     <div class="panel active" id="panel-curieri">
@@ -1146,7 +1465,6 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
         </div>
         <div id="courierList"></div>
         <button class="btn btn-ghost btn-block" id="addCourierBtn" style="margin-top:4px;">+ Adaugă curier</button>
-        <button class="btn btn-ghost btn-block btn-sm" id="resetCouriersBtn" style="margin-top:8px; color:var(--danger); border-color:var(--line);">Resetează curieri</button>
       </div>
     </div>
 
@@ -1167,12 +1485,6 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
             <button class="addr-toolbar-link" id="addManualBtn">+ adresă manuală</button>
             <span class="addr-toolbar-sep">·</span>
             <button class="addr-toolbar-link" id="manageVerifiedDbBtn">bază verificate (<span id="verifiedDbCount">0</span>)</button>
-            <span class="addr-toolbar-sep">·</span>
-            <button class="addr-toolbar-link" id="resetAddressesBtn" style="color:var(--danger);">resetează adrese</button>
-          </div>
-          <div class="addr-toolbar-row">
-            <button class="addr-toolbar-link" id="importExcelExportBtn">↩ recuperează dintr-un Excel exportat anterior</button>
-            <input type="file" id="importExcelExportInput" accept=".xlsx,.xls" style="display:none;">
           </div>
           <input type="text" class="addr-search-input" id="addrSearchInput" placeholder="Caută după nume, telefon sau adresă…">
           <div class="addr-filter-chips" id="addrFilterChips">
@@ -1197,10 +1509,6 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
         <div class="section-title"><span>Repartiție</span></div>
         <button class="btn btn-accent btn-block" id="autoAssignBtn">Repartizează automat</button>
         <div class="hint">Adresele se împart pe curieri în funcție de proximitate geografică. Poți rearanja manual mai jos.</div>
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <button class="btn btn-ghost btn-sm" id="resetRoutesBtn" style="flex:1; color:var(--danger); border-color:var(--line);">Resetează trasee</button>
-          <button class="btn btn-ghost btn-sm" id="historyBtn" style="flex:1; display:flex; align-items:center; justify-content:center; gap:5px;" title="Istoric trasee generate"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg> Istoric</button>
-        </div>
       </div>
       <div class="section" style="flex:1; overflow-y:auto; min-height:0;" id="routeSummary">
         <div class="empty-state">
@@ -1211,37 +1519,33 @@ button.addr-lock-badge:hover svg{color:var(--danger);}
       </div>
     </div>
 
-    <div class="action-bar" style="border-top:none; padding-bottom:0; flex-direction:column; gap:6px; align-items:stretch;">
-      <div class="action-bar-label">Backup local</div>
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn-ghost btn-sm" id="saveStateBtn" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg> Salvează starea</button>
-        <button class="btn btn-ghost btn-sm" id="loadStateBtn" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg> Încarcă stare</button>
       </div>
-      <input type="file" id="loadStateInput" accept="application/json" style="display:none;">
-    </div>
-    <div class="action-bar" style="flex-direction:column; gap:8px; align-items:stretch;">
-      <div class="action-bar-label">Pasul final</div>
-      <button class="btn btn-accent btn-sm btn-block" id="generateMessagesBtn" disabled>Mesaje clienți</button>
-      <button class="btn btn-primary" id="exportBtn" disabled>Exportă trasee (Excel)</button>
-    </div>
-  </div>
 
-  <!-- ============ MAP ============ -->
-  <div class="map-wrap">
-    <div id="map"></div>
-    <div class="map-top-bar">
-      <div class="map-title-chip">
-        <div class="mt-title" id="mapTitle">Niciun traseu activ</div>
-        <div class="mt-sub" id="mapSub">0 adrese · 0 curieri</div>
+      <!-- ============ HARTA ============ -->
+      <div class="map-wrap">
+        <div id="map"></div>
+        <button class="map-collapse-btn" id="togglePanelBtn" aria-label="Ascunde panoul" title="Ascunde panoul — harta pe tot ecranul">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+        <div class="map-top-bar">
+          <div class="map-title-chip">
+            <div class="mt-title" id="mapTitle">Niciun traseu activ</div>
+            <div class="mt-sub" id="mapSub">0 adrese · 0 curieri</div>
+            <div class="map-legend" id="mapLegend" style="display:none;"></div>
+          </div>
+        </div>
+        <div class="map-actions">
+          <button class="btn btn-accent" id="generateMessagesBtn" disabled>Mesaje clienți</button>
+          <button class="btn btn-primary" id="exportBtn" disabled>Exportă trasee (Excel)</button>
+        </div>
+        <div class="toast" id="toast"></div>
       </div>
     </div>
-    <div class="map-legend" id="mapLegend" style="display:none;"></div>
-    <div class="toast" id="toast"></div>
   </div>
 
 </div>
 
-<script src="app.js?v=15"></script>
+<script src="app.js?v=19"></script>
 <script>
 if ('serviceWorker' in navigator){
   window.addEventListener('load', () => {

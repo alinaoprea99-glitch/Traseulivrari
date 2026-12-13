@@ -35,6 +35,13 @@ service cloud.firestore {
       allow read, write: if isDispatcher();
     }
 
+    // Istoricul livrărilor pentru Rapoarte — scris doar de Cloud Functions (functions/index.js,
+    // recordDeliveryHistory, drepturi admin), citit doar de dispecer.
+    match /deliveries/{stopId} {
+      allow read: if isDispatcher();
+      allow write: if false;
+    }
+
     match /courierRuns/{runId} {
       allow get: if request.auth != null;
       allow list: if false;

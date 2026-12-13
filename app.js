@@ -34,7 +34,14 @@ const ICONS = {
   emptyRoute: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-3-3 8-4 4 4-4 8-3-3-6 6"/><path d="M4 17l-1 4 4-1"/></svg>'
 };
 
-let map, markersLayer, routeLinesLayer;
+let map, markersLayer, routeLinesLayer, courierPosLayer;
+// Poziția live a fiecărui curier, din courierRuns.lastPos (scrisă de curier.js cât are aplicația
+// deschisă): courierId -> { lat, lng, updatedAt }. Doar în memorie — nu se salvează.
+const courierPositions = {};
+// Curierii debifați în legenda hărții — traseul lor nu se mai desenează (doar vizual, nesalvat).
+const hiddenCouriersOnMap = new Set();
+const COURIER_POS_FRESH_MIN = 15;   // „pe teren acum” = poziție mai nouă de atât
+const COURIER_POS_SHOW_MIN = 180;   // pe hartă arătăm poziția cel mult atât de veche
 
 // -------------------------------------------------------------------
 // INIT
@@ -254,10 +261,77 @@ function initFirestoreSync(){
 // applyCourierRunUpdates (see the SEND TO COURIER section) — no more manual link/WhatsApp
 // round trip to receive them (was: checkForIncomingCheckins + showImportCheckinsModal).
 
+/**
+ * „Livrare pentru: …” din bara de sus — data LIVRĂRII, nu ziua de azi (traseele se fac seara,
+ * pentru a doua zi — vezi defaultDeliveryDate). Ia data deja fixată pe un traseu trimis, altfel
+ * ziua de mâine.
+ */
 function setDateStamp(){
-  const d = new Date();
-  const fmt = d.toLocaleDateString('ro-RO', { weekday:'long', day:'numeric', month:'long' });
-  document.getElementById('dateStamp').textContent = `Manifest de livrare · ${fmt}`;
+  const fixed = Object.values(state.routes || {}).map(r => r && r.deliveryDate).filter(Boolean).sort().pop();
+  const iso = fixed || defaultDeliveryDate();
+  const [y, m, d] = iso.split('-').map(Number);
+  const fmt = new Date(y, m - 1, d).toLocaleDateString('ro-RO', { weekday:'long', day:'numeric', month:'long' });
+  document.getElementById('dateStamp').textContent = fmt.charAt(0).toLocaleUpperCase('ro-RO') + fmt.slice(1);
+}
+
+/** Pașii zilei din bara de sus: Comenzi → Repartizate → Trimise curierilor → Mesaje clienți → Export. */
+function renderDaySteps(){
+  const el = document.getElementById('daySteps');
+  if (!el) return;
+  const live = state.addresses.filter(a => !a.cancelled);
+  const routes = Object.entries(state.routes);
+  const routedIds = new Set(routes.flatMap(([, r]) => r.order));
+  const unassigned = live.filter(a => a.status === 'ok' && !routedIds.has(a.id)).length;
+  const sent = routes.filter(([, r]) => r.courierRunId).length;
+  let msgTotal = 0, msgDone = 0;
+  routes.forEach(([, r]) => r.order.forEach(id => {
+    const a = state.addresses.find(x => x.id === id);
+    if (!a) return;
+    msgTotal++;
+    const win = r.windows ? r.windows[id] : null;
+    if (a.messageSentAt && (!a.messageWindow || a.messageWindow === formatWindowForMessage(win))) msgDone++;
+  }));
+  const steps = [
+    { key: 'orders', label: 'Comenzi', sub: live.length ? String(live.length) : '', done: live.length > 0 },
+    { key: 'assign', label: 'Repartizate', sub: routes.length ? (unassigned ? `${unassigned} rămase` : `${routes.length} curieri`) : '', done: routes.length > 0 && !unassigned },
+    { key: 'send', label: 'Trimise curierilor', sub: routes.length ? `${sent} din ${routes.length}` : '', done: routes.length > 0 && sent === routes.length },
+    { key: 'messages', label: 'Mesaje clienți', sub: msgTotal ? `${msgDone} din ${msgTotal}` : '', done: msgTotal > 0 && msgDone === msgTotal },
+    { key: 'export', label: 'Export', sub: '', done: false }
+  ];
+  const currentIdx = steps.findIndex(st => !st.done);
+  el.innerHTML = steps.map((st, i) => {
+    const cls = st.done ? 'done' : (i === currentIdx ? 'current' : '');
+    return `<li><button type="button" class="day-step ${cls}" data-step="${st.key}"><span class="ds-dot">${st.done ? '✓' : i + 1}</span>${st.label}${st.sub ? ` <span class="ds-sub">${escapeHtml(st.sub)}</span>` : ''}</button></li>`;
+  }).join('');
+}
+
+/** Cifrele zilei: livrate, curieri pe teren, nelivrate, ramburs încasat. Ascunse până există trasee. */
+function renderKpis(){
+  const el = document.getElementById('kpiStrip');
+  if (!el) return;
+  const routes = Object.entries(state.routes);
+  if (!routes.length){ el.innerHTML = ''; return; }
+  const routed = routes.flatMap(([, r]) => r.order).map(id => state.addresses.find(a => a.id === id)).filter(Boolean);
+  const delivered = routed.filter(a => a.deliveryStatus === 'delivered');
+  const failed = routed.filter(a => a.deliveryStatus === 'failed');
+  const cod = routed.filter(a => a.paymentMethod === 'Ramburs');
+  const codTotal = cod.reduce((s, a) => s + (a.amount || 0), 0);
+  const codDone = cod.filter(a => a.deliveryStatus === 'delivered').reduce((s, a) => s + (a.amount || 0), 0);
+  const onField = routes.filter(([cid]) => isCourierPositionFresh(cid)).length;
+  const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+  const money = v => v.toLocaleString('ro-RO', { maximumFractionDigits: 0 });
+  const tiles = [
+    { label: 'Livrate', value: delivered.length, small: `din ${routed.length}`, pct: pct(delivered.length, routed.length), color: '#2E6B4F' },
+    { label: 'Curieri pe teren acum', value: onField, small: `din ${routes.length}`, pct: pct(onField, routes.length), color: '#3157C9' },
+    { label: 'Nelivrate', value: failed.length, small: failed.length === 1 ? 'comandă' : 'comenzi', pct: pct(failed.length, routed.length), color: '#C23B22' },
+    { label: 'Ramburs încasat', value: money(codDone), small: `/ ${money(codTotal)} lei`, pct: pct(codDone, codTotal), color: '#C2410C' }
+  ];
+  el.innerHTML = tiles.map(t => `
+    <div class="kpi">
+      <span class="kpi-label">${t.label}</span>
+      <span class="kpi-value">${t.value} <small>${escapeHtml(t.small)}</small></span>
+      <div class="kpi-bar"><span style="width:${t.pct}%; background:${t.color};"></span></div>
+    </div>`).join('');
 }
 
 // action: optional { label, onClick } — renders a button inside the toast (e.g. "Anulează"),
@@ -284,13 +358,15 @@ function showToast(msg, isError=false, action=null){
 // MAP
 // -------------------------------------------------------------------
 function initMap(){
-  map = L.map('map', { zoomControl:true }).setView([45.9432, 24.9668], 7); // Romania default
+  map = L.map('map', { zoomControl:false }).setView([45.9432, 24.9668], 7); // Romania default
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.maplibreGL({
     style: 'https://tiles.openfreemap.org/styles/liberty',
     attribution: '© OpenStreetMap contributors © OpenFreeMap'
   }).addTo(map);
   markersLayer = L.layerGroup().addTo(map);
   routeLinesLayer = L.layerGroup().addTo(map);
+  courierPosLayer = L.layerGroup().addTo(map);
 
   // Leaflet nu observă singur schimbările de dimensiune ale containerului (de exemplu la
   // trecerea peste breakpoint-ul mobil din CSS, sau redimensionarea ferestrei) — fără
@@ -304,6 +380,9 @@ function initMap(){
 }
 
 function updateMapTopBar(){
+  setDateStamp();
+  renderDaySteps();
+  renderKpis();
   const geocoded = state.addresses.filter(a => a.status === 'ok').length;
   document.getElementById('mapSub').textContent = `${geocoded} adrese · ${state.couriers.length} curieri`;
   const hasRoutes = Object.keys(state.routes).length > 0;
@@ -313,20 +392,77 @@ function updateMapTopBar(){
 // -------------------------------------------------------------------
 // TABS
 // -------------------------------------------------------------------
+// Tab-urile vechi (.tab, vizibile doar pe telefon) și meniul din stânga (.rail-btn, pe calculator)
+// comandă aceleași panouri — switchToTab le ține sincronizate pe amândouă.
 function initTabs(){
-  document.querySelectorAll('.tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      tab.classList.add('active');
-      document.getElementById(tab.dataset.panel).classList.add('active');
-    });
+  document.querySelectorAll('.tab[data-panel], .rail-btn[data-panel]').forEach(tab => {
+    tab.addEventListener('click', () => switchToTab(tab.dataset.panel));
   });
+  initTopbar();
 }
 
 function switchToTab(panelId){
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.panel === panelId));
+  const appEl = document.getElementById('appRoot');
+  if (appEl && appEl.classList.contains('view-reports')){
+    appEl.classList.remove('view-reports');
+    document.getElementById('reportsRailBtn').classList.remove('active');
+    setTimeout(() => map && map.invalidateSize(), 0);
+  }
+  document.querySelectorAll('.tab[data-panel], .rail-btn[data-panel]').forEach(t => t.classList.toggle('active', t.dataset.panel === panelId));
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === panelId));
+  // Panoul ascuns (harta pe tot ecranul) se redeschide când alegi o secțiune din meniu.
+  const app = document.getElementById('appRoot');
+  if (app && app.classList.contains('panel-collapsed')) togglePanelCollapsed(false);
+}
+
+function togglePanelCollapsed(force){
+  const app = document.getElementById('appRoot');
+  const collapsed = force != null ? force : !app.classList.contains('panel-collapsed');
+  app.classList.toggle('panel-collapsed', collapsed);
+  const btn = document.getElementById('togglePanelBtn');
+  if (btn){
+    btn.setAttribute('aria-label', collapsed ? 'Arată panoul' : 'Ascunde panoul');
+    btn.title = collapsed ? 'Arată panoul' : 'Ascunde panoul — harta pe tot ecranul';
+  }
+  setTimeout(() => map && map.invalidateSize(), 0);
+}
+
+function initTopbar(){
+  const menuBtn = document.getElementById('moreMenuBtn');
+  const menu = document.getElementById('moreMenu');
+  const setOpen = open => {
+    menu.hidden = !open;
+    menuBtn.setAttribute('aria-expanded', String(open));
+  };
+  menuBtn.addEventListener('click', e => { e.stopPropagation(); setOpen(menu.hidden); });
+  // Orice alegere din meniu îl închide; un click în afara lui la fel.
+  menu.addEventListener('click', e => { if (e.target.closest('button')) setOpen(false); });
+  document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target) && e.target !== menuBtn) setOpen(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) setOpen(false); });
+
+  document.getElementById('togglePanelBtn').addEventListener('click', () => togglePanelCollapsed());
+  document.getElementById('reportsRailBtn').addEventListener('click', openReports);
+  document.getElementById('reportsMenuBtn').addEventListener('click', openReports);
+  document.getElementById('reportsBackBtn').addEventListener('click', () => switchToTab('panel-trasee'));
+  document.getElementById('reportsRefreshBtn').addEventListener('click', () => loadReports(true));
+  document.getElementById('reportsExportBtn').addEventListener('click', exportReportsExcel);
+  document.getElementById('reportsMonthSelect').addEventListener('change', e => {
+    reportsState.month = e.target.value;
+    renderReports();
+  });
+
+  document.getElementById('daySteps').addEventListener('click', e => {
+    const step = e.target.closest('[data-step]');
+    if (!step) return;
+    const action = step.dataset.step;
+    if (action === 'orders') switchToTab('panel-adrese');
+    else if (action === 'assign' || action === 'send') switchToTab('panel-trasee');
+    else if (action === 'messages' || action === 'export'){
+      const btn = document.getElementById(action === 'messages' ? 'generateMessagesBtn' : 'exportBtn');
+      if (btn.disabled) showToast('Mai întâi repartizează comenzile pe curieri.', true);
+      else btn.click();
+    }
+  });
 }
 
 // -------------------------------------------------------------------
@@ -592,6 +728,10 @@ async function confirmCourier(courierId){
   renderCouriers();
 }
 
+// Cardurile curierilor se pot restrânge: confirmat = restrâns implicit, neconfirmat = deschis
+// (are nevoie de configurare). courierId -> true/false când dispecerul l-a deschis/închis.
+const courierCardOpen = new Map();
+
 function renderCouriers(){
   const list = document.getElementById('courierList');
   document.getElementById('courierCount').textContent = state.couriers.filter(c => c.active !== false).length;
@@ -600,7 +740,8 @@ function renderCouriers(){
   state.couriers.forEach(c => {
     const isActive = c.active !== false;
     const card = document.createElement('div');
-    card.className = 'courier-card' + (isActive ? '' : ' inactive');
+    const cardOpen = courierCardOpen.has(c.id) ? courierCardOpen.get(c.id) : !c.confirmed;
+    card.className = 'courier-card' + (isActive ? '' : ' inactive') + (cardOpen ? '' : ' collapsed');
 
     const assignedCount = state.addresses.filter(a => a.courierId === c.id).length;
     const route = state.routes[c.id];
@@ -619,6 +760,13 @@ function renderCouriers(){
           <input type="checkbox" data-active="${c.id}" ${isActive ? 'checked' : ''} style="margin:0;"> activ azi
         </label>
         <button class="btn-icon" title="Șterge curierul definitiv (îi pierzi linkul permanent — pentru \"nu lucrează azi\" folosește bifa de mai sus)" data-remove="${c.id}">×</button>
+        <button class="btn-icon courier-toggle" data-card-toggle="${c.id}" aria-expanded="${cardOpen}" aria-label="${cardOpen ? 'Restrânge' : 'Deschide'} setările curierului" title="${cardOpen ? 'Restrânge' : 'Deschide setările'}">${CHEVRON}</button>
+      </div>
+      <div class="courier-summary">
+        <span><strong style="color:${c.color}">${assignedCount}</strong> adrese</span>
+        <span>${route ? route.totalKm.toFixed(1) + ' km' : '— km'}</span>
+        <span>${route ? formatMinutes(route.totalMin) : '—'}</span>
+        <span class="cs-start">pleacă ${escapeHtml(c.departureTime || '—')}${c.start.address ? ' · ' + escapeHtml(c.start.address) : ''}</span>
       </div>
       <div class="courier-body">
         <div class="courier-point-block">
@@ -677,6 +825,16 @@ function renderCouriers(){
   });
 
   // wire events
+  list.querySelectorAll('[data-card-toggle]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = parseInt(btn.dataset.cardToggle);
+      const card = btn.closest('.courier-card');
+      const nowOpen = card.classList.contains('collapsed');
+      courierCardOpen.set(id, nowOpen);
+      card.classList.toggle('collapsed', !nowOpen);
+      btn.setAttribute('aria-expanded', String(nowOpen));
+    });
+  });
   list.querySelectorAll('[data-remove]').forEach(btn => {
     btn.addEventListener('click', () => removeCourier(parseInt(btn.dataset.remove)));
   });
@@ -1548,6 +1706,46 @@ function addressHasIssue(a){
 let addrFilterMode = 'all';
 let addrSearchQuery = '';
 
+// Rândurile compacte (Comenzi / Trasee) se deschid la click ca să arate detaliile și acțiunile.
+// id -> true (deschis) / false (închis explicit). Fără intrare: închis, cu excepția celor cu
+// probleme de adresă, care pornesc deschise ca să se vadă imediat butoanele de corectare.
+const rowOpenState = new Map();
+function isRowOpen(id, openByDefault){
+  return rowOpenState.has(id) ? rowOpenState.get(id) : !!openByDefault;
+}
+
+/** „Prăvăț 8 · Sector 6” — strada și zona, scurt, pentru rândul compact. */
+function shortArea(addr){
+  const parts = String(addr.raw || '').split(',').map(p => p.trim()).filter(Boolean)
+    .filter(p => !/^rom[aâ]nia$/i.test(p) && !/^\d{6}$/.test(p));
+  if (!parts.length) return '';
+  let street = parts[0];
+  let rest = parts.slice(1);
+  if (rest.length && /^(nr\.?\s*)?\d+[a-z]?$/i.test(rest[0])){ street += ' ' + rest[0].replace(/^nr\.?\s*/i, ''); rest = rest.slice(1); }
+  const sector = rest.find(p => /sector(ul)?\s*\d/i.test(p));
+  const locality = rest.find(p => !/sector|jude[tț]|^jud\.|^ilfov$|^bucure[sș]ti$/i.test(p));
+  const zone = sector ? sector.replace(/sectorul/i, 'Sector') : (locality || '');
+  return zone ? `${street} · ${zone}` : street;
+}
+
+/** Deschide/închide un rând compact la click pe el — dar nu la click pe butoane, câmpuri sau mânerul de tras. */
+function wireRowToggles(container, rerender){
+  container.querySelectorAll('[data-row-toggle]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('input, button, select, a, label, .rs-drag-handle')) return;
+      const id = parseInt(row.dataset.rowToggle);
+      const open = row.closest('[data-row-open]').dataset.rowOpen === '1';
+      rowOpenState.set(id, !open);
+      rerender();
+    });
+    row.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === row){ e.preventDefault(); row.click(); }
+    });
+  });
+}
+
+const CHEVRON = `<svg class="row-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+
 function renderAddresses(){
   const list = document.getElementById('addrList');
   if (!state.addresses.length){
@@ -1652,11 +1850,34 @@ function renderAddresses(){
     if (a.cancelled) item.classList.add('addr-cancelled');
     if (a.deliveryStatus === 'delivered') item.classList.add('addr-delivered');
     else if (a.deliveryStatus === 'failed') item.classList.add('addr-delivery-failed');
+    const hasIssue = addressHasIssue(a) || a.status === 'pending';
+    const open = isRowOpen(a.id, hasIssue);
+    item.dataset.rowOpen = open ? '1' : '0';
+    if (open) item.classList.add('open');
+    const issueTag = a.cancelled ? '<span class="row-tag err">anulată</span>'
+      : a.status === 'error' ? '<span class="row-tag err">neidentificată</span>'
+      : a.status === 'pending' ? '<span class="row-tag">în așteptare</span>'
+      : hasIssue ? '<span class="row-tag warn">de verificat</span>'
+      : '';
+    const courierTag = courier
+      ? `<span class="row-courier" style="--c:${courier.color}"><span class="row-courier-dot"></span>${escapeHtml(courier.name)}</span>`
+      : (a.cancelled ? '' : '<span class="row-courier none">nerepartizat</span>');
+    const badgeInner = a.deliveryStatus === 'delivered' ? '✓' : a.deliveryStatus === 'failed' ? '✕' : idx + 1;
     item.innerHTML = `
-      <span class="addr-badge">${idx + 1}</span>
-      <div class="addr-text">
+      <div class="row-summary" data-row-toggle="${a.id}" tabindex="0" role="button" aria-expanded="${open}">
+        <span class="addr-badge" style="${courier ? `background:${courier.color};` : ''}">${badgeInner}</span>
+        <div class="row-main">
+          <div class="row-title">${titleLine}${a.clientConfirmed === true ? ' <span class="row-confirmed" title="Clientul a confirmat că va fi acasă">✓</span>' : ''}${a.clientNote || a.observatii ? ` <span class="row-note-ind" title="Are observații">${ICONS.note}</span>` : ''}</div>
+          <div class="row-sub">${escapeHtml(shortArea(a))}</div>
+        </div>
+        ${issueTag}
+        ${courierTag}
+        ${a.amount != null ? `<span class="row-amount ${a.paymentMethod === 'Ramburs' ? 'cod' : ''}">${Math.round(a.amount)} lei</span>` : ''}
+        ${CHEVRON}
+        <button class="addr-remove" data-id="${a.id}" title="Șterge">×</button>
+      </div>
+      <div class="row-details">
         ${deliveryBadge}
-        <div class="addr-main">${titleLine}</div>
         ${subAddressLine}
         ${detailsLine}
         ${productsLine}
@@ -1670,10 +1891,11 @@ function renderAddresses(){
         ${statusHtml}
         ${actionRow}
       </div>
-      <button class="addr-remove" data-id="${a.id}" title="Șterge">×</button>
     `;
     list.appendChild(item);
   });
+
+  wireRowToggles(list, renderAddresses);
 
   list.querySelectorAll('[data-restore]').forEach(btn => {
     btn.addEventListener('click', () => restoreCancelledStop(parseInt(btn.dataset.restore)));
@@ -3668,23 +3890,22 @@ function renderRouteSummary(){
       .filter(a => a.paymentMethod === 'Ramburs')
       .reduce((sum, a) => sum + (a.amount || 0), 0);
 
+    const deliveredCount = assignedAddrs.filter(a => a.deliveryStatus === 'delivered').length;
+    const progressPct = assignedAddrs.length ? Math.round(deliveredCount / assignedAddrs.length * 100) : 0;
     const block = document.createElement('div');
-    block.style.marginBottom = '18px';
+    block.className = 'route-group';
     block.innerHTML = `
-      <div style="display:flex; align-items:center; gap:7px; margin-bottom:4px;">
+      <div class="route-group-head">
         <span class="courier-dot" style="background:${c.color}"></span>
-        <span style="font-weight:600; font-size:13px;">${escapeHtml(c.name)}</span>
-        <span style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; font-size:10.5px; color:var(--ink-soft);">
-          ${route.totalKm.toFixed(1)} km · ${formatMinutes(route.totalMin)}
-        </span>
-        <button class="send-courier-btn" data-send-courier="${c.id}">${ICONS.send} trimite curierului</button>
+        <div class="rg-titles">
+          <span class="rg-name">${escapeHtml(c.name)}</span>
+          <span class="rg-meta">${route.courierRunId ? `${deliveredCount} din ${assignedAddrs.length} livrate` : `${assignedAddrs.length} opriri · netrimis`} · ${route.totalKm.toFixed(1)} km · ${formatMinutes(route.totalMin)}</span>
+        </div>
+        <div class="rg-progress" title="${deliveredCount} din ${assignedAddrs.length} livrate"><span style="width:${progressPct}%; background:${c.color};"></span></div>
+        <button class="send-courier-btn ${route.courierRunId ? 'sent' : ''}" data-send-courier="${c.id}">${route.courierRunId ? '✓ trimis' : `${ICONS.send} trimite`}</button>
       </div>
-      ${totalToCollect > 0 ? `
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; font-size:10.5px; color:var(--ink-soft); margin-bottom:8px; padding-left:18px;">
-          de încasat total: <strong style="color:var(--ink);">${totalToCollect.toFixed(2)} lei</strong>
-          ${cashToCollect > 0 ? ` · ramburs: <strong style="color:var(--warn);">${cashToCollect.toFixed(2)} lei</strong>` : ''}
-        </div>` : `<div style="margin-bottom:8px;"></div>`}
-      <div style="padding-left:18px; margin:-4px 0 8px;">
+      <div class="rg-sub">
+        ${totalToCollect > 0 ? `<span>de încasat: <strong>${totalToCollect.toFixed(2)} lei</strong>${cashToCollect > 0 ? ` · ramburs: <strong class="cod">${cashToCollect.toFixed(2)} lei</strong>` : ''}</span>` : '<span></span>'}
         <select class="swap-route-select" data-swap-from="${c.id}" title="Dă tot traseul acestui curier altuia (și invers, dacă și celălalt are traseu) — ordinea opririlor rămâne aceeași">
           <option value="">⇄ Schimbă traseul cu…</option>
           ${state.couriers.filter(o => o.id !== c.id && (o.active !== false || state.routes[o.id])).map(o => {
@@ -3730,15 +3951,34 @@ function renderRouteSummary(){
 
       if (addr.deliveryStatus === 'delivered') stopEl.classList.add('addr-delivered');
       else if (addr.deliveryStatus === 'failed') stopEl.classList.add('addr-delivery-failed');
+      const open = isRowOpen(addr.id, false);
+      stopEl.dataset.rowOpen = open ? '1' : '0';
+      if (open) stopEl.classList.add('open');
+      const isDone = addr.deliveryStatus === 'delivered' || addr.deliveryStatus === 'failed';
+      const winWarn = win && (win.afterLimit || win.lateForWindow);
 
       stopEl.innerHTML = `
-        <div class="rs-drag-handle" draggable="true" title="Trage pentru a reordona">⠿</div>
-        <input type="checkbox" class="rs-checkbox" data-select="${addr.id}" ${isChecked ? 'checked' : ''}>
-        <input type="number" class="rs-pos-input" data-move-to="${addr.id}" style="background:${c.color}" value="${idx + 1}" min="1" max="${route.order.length}" title="Scrie o poziție nouă pentru a muta oprirea">
-        ${addr.pinnedPosition != null ? `<button class="addr-lock-badge" data-unpin-position="${addr.id}" title="Poziție fixată manual — nu va fi schimbată de repartizarea automată. Click ca s-o deblochezi.">${ICONS.lock}</button>` : ''}
-        <div class="addr-text">
+        <div class="row-summary" data-row-toggle="${addr.id}" tabindex="0" role="button" aria-expanded="${open}">
+          <div class="rs-drag-handle" draggable="true" title="Trage pentru a reordona">⠿</div>
+          <input type="checkbox" class="rs-checkbox" data-select="${addr.id}" ${isChecked ? 'checked' : ''} aria-label="Selectează oprirea">
+          ${isDone
+            ? `<span class="rs-done-badge ${addr.deliveryStatus === 'failed' ? 'failed' : ''}" style="--c:${c.color}" title="${addr.deliveryStatus === 'failed' ? 'Nelivrat' : 'Livrat'} — oprirea ${idx + 1}">${addr.deliveryStatus === 'failed' ? '✕' : '✓'}</span>`
+            : `<input type="number" class="rs-pos-input" data-move-to="${addr.id}" style="background:${c.color}" value="${idx + 1}" min="1" max="${route.order.length}" title="Scrie o poziție nouă pentru a muta oprirea">`}
+          ${addr.pinnedPosition != null ? `<button class="addr-lock-badge" data-unpin-position="${addr.id}" title="Poziție fixată manual — nu va fi schimbată de repartizarea automată. Click ca s-o deblochezi.">${ICONS.lock}</button>` : ''}
+          <div class="row-main">
+            <div class="row-title">${titleLine}${addr.clientConfirmed === true ? ' <span class="row-confirmed" title="Clientul a confirmat că va fi acasă">✓</span>' : ''}${addr.clientNote || addr.observatii ? ` <span class="row-note-ind" title="Are observații">${ICONS.note}</span>` : ''}</div>
+            <div class="row-sub">${escapeHtml(shortArea(addr))}</div>
+          </div>
+          ${win ? `<span class="row-window ${winWarn ? 'warn' : ''}" title="${winWarn ? 'Depășește intervalul sau ora limită' : 'Interval de livrare'}">${win.windowStart}–${win.windowEnd}</span>` : ''}
+          ${addr.amount != null ? `<span class="row-amount ${addr.paymentMethod === 'Ramburs' ? 'cod' : ''}">${Math.round(addr.amount)} lei</span>` : ''}
+          <div class="rs-order-buttons">
+            <button class="rs-order-btn" data-move-up="${addr.id}" ${isFirst ? 'disabled' : ''} title="Mută mai sus" aria-label="Mută mai sus">▲</button>
+            <button class="rs-order-btn" data-move-down="${addr.id}" ${isLast ? 'disabled' : ''} title="Mută mai jos" aria-label="Mută mai jos">▼</button>
+          </div>
+          ${CHEVRON}
+        </div>
+        <div class="row-details">
           ${deliveryBadge}
-          <div class="addr-main">${titleLine}</div>
           ${windowChip}
           ${subAddressLine}
           ${detailsLine}
@@ -3755,10 +3995,6 @@ function renderRouteSummary(){
             <button class="addr-action-link" data-cancel-stop="${addr.id}" style="color:var(--danger); margin-left:8px;" title="Scoate din traseu, fără să reordoneze restul">✕ Anulează comandă</button>
           </div>
         </div>
-        <div class="rs-order-buttons">
-          <button class="rs-order-btn" data-move-up="${addr.id}" ${isFirst ? 'disabled' : ''} title="Mută mai sus">▲</button>
-          <button class="rs-order-btn" data-move-down="${addr.id}" ${isLast ? 'disabled' : ''} title="Mută mai jos">▼</button>
-        </div>
       `;
       stopsDiv.appendChild(stopEl);
     });
@@ -3767,6 +4003,7 @@ function renderRouteSummary(){
   });
 
   wireRouteStopControls(container);
+  wireRowToggles(container, renderRouteSummary);
 
   container.querySelectorAll('[data-send-courier]').forEach(btn => {
     btn.addEventListener('click', () => showSendToCourierModal(parseInt(btn.dataset.sendCourier)));
@@ -4450,6 +4687,14 @@ const CHECKIN_VERIFY_SANITY_KM = 0.2;
 /** Applies a courier's live check-ins/notes/delivery status onto the matching dispatcher-side addresses. */
 function applyCourierRunUpdates(runData){
   if (!runData || !runData.stops) return;
+  if (runData.courierId != null && runData.lastPos && runData.lastPos.lat != null){
+    const prev = courierPositions[runData.courierId];
+    if (!prev || prev.updatedAt !== runData.lastPos.updatedAt){
+      courierPositions[runData.courierId] = { ...runData.lastPos };
+      redrawCourierPositions();
+      renderKpis();
+    }
+  }
   let changed = false;
   Object.entries(runData.stops).forEach(([addrId, stop]) => {
     const addr = state.addresses.find(a => String(a.id) === String(addrId));
@@ -5133,6 +5378,9 @@ function redrawMap(){
 
   state.couriers.forEach(c => {
     const route = state.routes[c.id];
+    // Debifat în legendă: rămâne în listă (ca să-l poți bifa la loc), dar nu se desenează.
+    if (route) legendHtml += buildLegendRow(c, route);
+    if (hiddenCouriersOnMap.has(c.id)) return;
 
     // start marker
     if (c.start.status === 'ok'){
@@ -5162,12 +5410,15 @@ function redrawMap(){
         const isLowConfidence = !addr.manuallyAdjusted && addr.confidence && addr.confidence !== 'high' && addr.confidence !== 'verified';
         const ringColor = isLowConfidence ? 'var(--danger)' : '#fff';
         const ringWidth = isLowConfidence ? 3 : 2;
-        const fillColor = addr.deliveryStatus === 'delivered' ? 'var(--delivered)'
-          : addr.deliveryStatus === 'failed' ? 'var(--danger)'
-          : c.color;
+        // Livrat: culoarea curierului + bifă în loc de număr (cerut 2026-12-12 — cu verde pentru
+        // toate livrările nu mai deosebeai curierii între ei). Nelivrat: roșu cu ✕.
+        const isDelivered = addr.deliveryStatus === 'delivered';
+        const isFailed = addr.deliveryStatus === 'failed';
+        const fillColor = isFailed ? 'var(--danger)' : c.color;
+        const label = isDelivered ? '✓' : isFailed ? '✕' : String(idx + 1);
         const icon = L.divIcon({
           className: '',
-          html: `<div style="background:${fillColor};color:#fff;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;font-size:11px;font-weight:600;border:${ringWidth}px solid ${ringColor};box-shadow:0 1px 4px rgba(0,0,0,0.25);">${idx+1}</div>`,
+          html: `<div title="${isDelivered ? 'Livrat' : isFailed ? 'Nelivrat' : 'Oprirea ' + (idx + 1)}" style="background:${fillColor};color:#fff;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums;font-size:${isDelivered || isFailed ? 13 : 11}px;font-weight:700;border:${ringWidth}px solid ${ringColor};box-shadow:0 1px 4px rgba(0,0,0,0.25);">${label}</div>`,
           iconSize: [22,22],
           iconAnchor: [11,11]
         });
@@ -5185,11 +5436,11 @@ function redrawMap(){
         stopsInOrder.forEach(addr => {
           const legCoords = route.legGeometries[addr.id];
           if (!legCoords) return;
-          const legColor = addr.deliveryStatus === 'delivered' ? 'var(--delivered)'
-            : addr.deliveryStatus === 'failed' ? 'var(--danger)'
-            : c.color;
+          // Porțiunea deja parcursă (oprire livrată) rămâne în culoarea curierului, dar estompată.
+          const isDone = addr.deliveryStatus === 'delivered';
+          const legColor = addr.deliveryStatus === 'failed' ? 'var(--danger)' : c.color;
           const latlngs = legCoords.map(({ lng, lat }) => [lat, lng]);
-          L.polyline(latlngs, { color: legColor, weight: 3.5, opacity: 0.85 }).addTo(routeLinesLayer);
+          L.polyline(latlngs, { color: legColor, weight: 3.5, opacity: isDone ? 0.35 : 0.85 }).addTo(routeLinesLayer);
         });
       } else if (route.geometry){
         // legGeometries unavailable (e.g. route saved before this feature existed) —
@@ -5201,16 +5452,12 @@ function redrawMap(){
         const end = c.sameAsStart || c.end.status !== 'ok' ? c.start : c.end;
         let prev = c.start;
         stopsInOrder.forEach(addr => {
-          const legColor = addr.deliveryStatus === 'delivered' ? 'var(--delivered)'
-            : addr.deliveryStatus === 'failed' ? 'var(--danger)'
-            : c.color;
-          L.polyline([[prev.lat, prev.lng], [addr.lat, addr.lng]], { color: legColor, weight: 3, opacity: 0.6, dashArray: '6,6' }).addTo(routeLinesLayer);
+          const legColor = addr.deliveryStatus === 'failed' ? 'var(--danger)' : c.color;
+          L.polyline([[prev.lat, prev.lng], [addr.lat, addr.lng]], { color: legColor, weight: 3, opacity: addr.deliveryStatus === 'delivered' ? 0.3 : 0.6, dashArray: '6,6' }).addTo(routeLinesLayer);
           prev = addr;
         });
         L.polyline([[prev.lat, prev.lng], [end.lat, end.lng]], { color: c.color, weight: 3, opacity: 0.6, dashArray: '6,6' }).addTo(routeLinesLayer);
       }
-
-      legendHtml += `<div class="lg-row"><span class="lg-dot" style="background:${c.color}"></span><span class="lg-name">${escapeHtml(c.name)}</span><span class="lg-dist">${route.totalKm.toFixed(1)} km</span></div>`;
     } else {
       // un-routed geocoded addresses assigned to this courier
       state.addresses.filter(a => a.courierId === c.id && a.status === 'ok' && !a.cancelled).forEach(addr => {
@@ -5232,13 +5479,72 @@ function redrawMap(){
 
   if (legendHtml){
     legend.style.display = 'block';
-    legend.innerHTML = legendHtml;
+    legend.innerHTML = legendHtml + `
+      <div class="lg-key">
+        <span><svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="#5B6B6D"/><path d="M4.3 7l2 2 3.5-3.5" stroke="#fff" stroke-width="1.6" fill="none"/></svg>livrat</span>
+        <span><svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="#5B6B6D"/><text x="7" y="10" font-size="8" fill="#fff" text-anchor="middle" font-family="sans-serif">1</text></svg>de livrat</span>
+        <span><svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="#5B6B6D" stroke="#fff" stroke-width="2"/></svg>curierul acum</span>
+      </div>`;
+    legend.querySelectorAll('[data-toggle-courier]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const id = parseInt(cb.dataset.toggleCourier);
+        if (cb.checked) hiddenCouriersOnMap.delete(id); else hiddenCouriersOnMap.add(id);
+        redrawMap();
+      });
+    });
   } else {
     legend.style.display = 'none';
   }
 
+  redrawCourierPositions();
   updateMapTopBar();
 }
+
+function buildLegendRow(c, route){
+  const stops = route.order.map(id => state.addresses.find(a => a.id === id)).filter(Boolean);
+  const done = stops.filter(a => a.deliveryStatus === 'delivered').length;
+  const checked = !hiddenCouriersOnMap.has(c.id);
+  return `<div class="lg-row"><label><input type="checkbox" data-toggle-courier="${c.id}" ${checked ? 'checked' : ''} style="margin:0; accent-color:${c.color};"><span class="lg-dot" style="background:${c.color}"></span><span class="lg-name">${escapeHtml(c.name)}</span></label><span class="lg-dist">${done}/${stops.length} · ${route.totalKm.toFixed(1)} km</span></div>`;
+}
+
+function courierPositionAgeMin(courierId){
+  const pos = courierPositions[courierId];
+  if (!pos || !pos.updatedAt) return null;
+  const t = Date.parse(pos.updatedAt);
+  return Number.isNaN(t) ? null : (Date.now() - t) / 60000;
+}
+
+function isCourierPositionFresh(courierId){
+  const age = courierPositionAgeMin(courierId);
+  return age != null && age <= COURIER_POS_FRESH_MIN;
+}
+
+/** Poziția live a curierilor: cerc în culoarea lor + numele și de când e poziția. Strat separat, ca să nu redesenăm toată harta la fiecare poziție nouă. */
+function redrawCourierPositions(){
+  if (!courierPosLayer) return;
+  courierPosLayer.clearLayers();
+  state.couriers.forEach(c => {
+    if (!state.routes[c.id] || hiddenCouriersOnMap.has(c.id)) return;
+    const pos = courierPositions[c.id];
+    const age = courierPositionAgeMin(c.id);
+    if (!pos || age == null || age > COURIER_POS_SHOW_MIN) return;
+    const when = age < 1.5 ? 'acum' : age < 60 ? `acum ${Math.round(age)} min` : `acum ${Math.floor(age / 60)} h`;
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="courier-live" style="--cl-ring:${c.color}33;"><span class="cl-dot" style="background:${c.color};"></span><span class="cl-label" style="background:${c.color};">${escapeHtml(c.name)} · ${when}</span></div>`,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+    L.marker([pos.lat, pos.lng], { icon, interactive: false, zIndexOffset: 1000 }).addTo(courierPosLayer);
+  });
+}
+
+// Eticheta „acum X min” și cifra „Curieri pe teren” îmbătrânesc și fără poziții noi.
+setInterval(() => {
+  if (!map) return;
+  redrawCourierPositions();
+  renderKpis();
+}, 60000);
 
 function fitMapToAll(){
   const pts = [];
@@ -5881,4 +6187,142 @@ function formatProductsWithKg(addr){
 function formatKg(kg){
   const rounded = Math.round(kg * 100) / 100;
   return `${rounded % 1 === 0 ? rounded : rounded.toFixed(2)} kg`;
+}
+
+
+// -------------------------------------------------------------------
+// RAPOARTE — din istoricul deliveries/{stopId}, scris automat de Cloud Functions la fiecare
+// comandă marcată livrată/nelivrată de curier (functions/index.js, recordDeliveryHistory).
+// -------------------------------------------------------------------
+const reportsState = { rows: null, loadedAt: 0, month: 'all' };
+const MONTHS_RO = ['ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie', 'iulie', 'august', 'septembrie', 'octombrie', 'noiembrie', 'decembrie'];
+
+function monthLabel(key){
+  const [y, m] = key.split('-').map(Number);
+  const name = MONTHS_RO[m - 1] || key;
+  return name.charAt(0).toLocaleUpperCase('ro-RO') + name.slice(1) + ' ' + y;
+}
+
+function openReports(){
+  const appEl = document.getElementById('appRoot');
+  appEl.classList.add('view-reports');
+  document.querySelectorAll('.tab[data-panel], .rail-btn[data-panel]').forEach(t => t.classList.remove('active'));
+  document.getElementById('reportsRailBtn').classList.add('active');
+  // Datele se reîncarcă dacă sunt mai vechi de 2 minute — rapoartele urmează livrările zilei.
+  loadReports(Date.now() - reportsState.loadedAt > 120000);
+}
+
+async function loadReports(force){
+  if (reportsState.rows && !force){ renderReports(); return; }
+  const status = document.getElementById('reportsStatus');
+  status.textContent = 'Se încarcă istoricul…';
+  try {
+    const snap = await db.collection('deliveries').get();
+    reportsState.rows = snap.docs.map(d => d.data());
+    reportsState.loadedAt = Date.now();
+    status.textContent = `Actualizat ${new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' })} · se completează automat la fiecare livrare marcată de curieri`;
+    renderReports();
+  } catch (e){
+    console.error('Nu am putut încărca rapoartele', e);
+    status.textContent = 'Nu am putut încărca istoricul: ' + (e.message || e);
+  }
+}
+
+function emptyAgg(){ return { delivered: 0, failed: 0, amount: 0, cod: 0, km: 0, days: new Set(), couriers: new Set() }; }
+
+function addToAgg(agg, r){
+  const date = r.deliveryDate || '';
+  if (r.status === 'delivered'){
+    agg.delivered++;
+    agg.amount += r.amount || 0;
+    if (r.payment === 'Ramburs') agg.cod += r.amount || 0;
+  } else if (r.status === 'failed'){
+    agg.failed++;
+  }
+  agg.km += r.legKm || 0;
+  if (date) agg.days.add(date);
+  if (r.courierName) agg.couriers.add(r.courierName);
+}
+
+function computeReports(rows){
+  const byMonth = new Map();
+  const byCourier = new Map(); // month|'all' -> Map(courierName -> agg)
+  const total = emptyAgg();
+  const courierBucket = key => { if (!byCourier.has(key)) byCourier.set(key, new Map()); return byCourier.get(key); };
+  rows.forEach(r => {
+    const month = (r.deliveryDate || '').slice(0, 7) || 'fără dată';
+    if (!byMonth.has(month)) byMonth.set(month, emptyAgg());
+    addToAgg(byMonth.get(month), r);
+    addToAgg(total, r);
+    const name = r.courierName || '—';
+    [month, 'all'].forEach(key => {
+      const bucket = courierBucket(key);
+      if (!bucket.has(name)) bucket.set(name, emptyAgg());
+      addToAgg(bucket.get(name), r);
+    });
+  });
+  const months = [...byMonth.keys()].sort().reverse();
+  return { byMonth, byCourier, total, months };
+}
+
+function fmtLei(v){ return Math.round(v).toLocaleString('ro-RO') + ' lei'; }
+function fmtKm(v){ return Math.round(v).toLocaleString('ro-RO') + ' km'; }
+
+function renderReports(){
+  const rows = reportsState.rows || [];
+  const { byMonth, byCourier, total, months } = computeReports(rows);
+
+  document.getElementById('reportsKpis').innerHTML = [
+    { label: 'Comenzi livrate (total)', value: total.delivered.toLocaleString('ro-RO') },
+    { label: 'Valoare livrată (total)', value: fmtLei(total.amount) },
+    { label: 'Ramburs încasat de curieri', value: fmtLei(total.cod) },
+    { label: 'Km parcurși', value: fmtKm(total.km) }
+  ].map(t => `<div class="kpi"><span class="kpi-label">${t.label}</span><span class="kpi-value">${t.value}</span></div>`).join('');
+
+  const monthRows = months.map(m => {
+    const a = byMonth.get(m);
+    return `<tr><th scope="row">${m === 'fără dată' ? 'Fără dată' : monthLabel(m)}</th><td>${a.delivered}</td><td>${a.failed}</td><td>${fmtLei(a.amount)}</td><td>${fmtLei(a.cod)}</td><td>${fmtKm(a.km)}</td><td>${a.days.size}</td><td>${a.couriers.size}</td></tr>`;
+  }).join('');
+  document.getElementById('reportsMonthTable').innerHTML = rows.length ? `
+    <thead><tr><th scope="col">Luna</th><th scope="col">Livrate</th><th scope="col">Nelivrate</th><th scope="col">Valoare livrată</th><th scope="col">din care ramburs</th><th scope="col">Km</th><th scope="col">Zile de livrare</th><th scope="col">Curieri</th></tr></thead>
+    <tbody>${monthRows}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td>${total.delivered}</td><td>${total.failed}</td><td>${fmtLei(total.amount)}</td><td>${fmtLei(total.cod)}</td><td>${fmtKm(total.km)}</td><td>${total.days.size}</td><td>${total.couriers.size}</td></tr></tfoot>`
+    : '<tbody><tr><td class="reports-empty">Încă nu există livrări în istoric.</td></tr></tbody>';
+
+  const sel = document.getElementById('reportsMonthSelect');
+  if (reportsState.month !== 'all' && !months.includes(reportsState.month)) reportsState.month = 'all';
+  sel.innerHTML = `<option value="all">Total (toate lunile)</option>` + months.map(m => `<option value="${m}" ${m === reportsState.month ? 'selected' : ''}>${m === 'fără dată' ? 'Fără dată' : monthLabel(m)}</option>`).join('');
+  sel.value = reportsState.month;
+
+  const bucket = byCourier.get(reportsState.month) || new Map();
+  const couriers = [...bucket.entries()].sort((a, b) => b[1].delivered - a[1].delivered);
+  const colorFor = name => (state.couriers.find(c => c.name === name) || {}).color || '#8B9A9B';
+  const sum = emptyAgg();
+  couriers.forEach(([, a]) => { sum.delivered += a.delivered; sum.failed += a.failed; sum.amount += a.amount; sum.cod += a.cod; sum.km += a.km; a.days.forEach(d => sum.days.add(d)); });
+  document.getElementById('reportsCourierTable').innerHTML = couriers.length ? `
+    <thead><tr><th scope="col">Curier</th><th scope="col">Livrate</th><th scope="col">Nelivrate</th><th scope="col">Km parcurși</th><th scope="col">Valoare livrată</th><th scope="col">Ramburs încasat</th><th scope="col">Zile lucrate</th></tr></thead>
+    <tbody>${couriers.map(([name, a]) => `<tr><th scope="row"><span class="rep-dot" style="background:${colorFor(name)}"></span>${escapeHtml(name)}</th><td>${a.delivered}</td><td>${a.failed}</td><td>${fmtKm(a.km)}</td><td>${fmtLei(a.amount)}</td><td>${fmtLei(a.cod)}</td><td>${a.days.size}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td>${sum.delivered}</td><td>${sum.failed}</td><td>${fmtKm(sum.km)}</td><td>${fmtLei(sum.amount)}</td><td>${fmtLei(sum.cod)}</td><td>${sum.days.size}</td></tr></tfoot>`
+    : '<tbody><tr><td class="reports-empty">Nicio livrare în perioada aleasă.</td></tr></tbody>';
+}
+
+function exportReportsExcel(){
+  if (!reportsState.rows || !reportsState.rows.length){ showToast('Nu există date de exportat.', true); return; }
+  const { byMonth, byCourier, total, months } = computeReports(reportsState.rows);
+  const r2 = v => Math.round(v * 100) / 100;
+  const monthSheet = [['Luna', 'Livrate', 'Nelivrate', 'Valoare livrată (lei)', 'din care ramburs (lei)', 'Km', 'Zile de livrare', 'Curieri']];
+  months.forEach(m => { const a = byMonth.get(m); monthSheet.push([m === 'fără dată' ? 'Fără dată' : monthLabel(m), a.delivered, a.failed, r2(a.amount), r2(a.cod), Math.round(a.km), a.days.size, a.couriers.size]); });
+  monthSheet.push(['Total', total.delivered, total.failed, r2(total.amount), r2(total.cod), Math.round(total.km), total.days.size, total.couriers.size]);
+  const courierSheet = [['Perioada', 'Curier', 'Livrate', 'Nelivrate', 'Km parcurși', 'Valoare livrată (lei)', 'Ramburs încasat (lei)', 'Zile lucrate']];
+  ['all', ...months].forEach(key => {
+    const bucket = byCourier.get(key);
+    if (!bucket) return;
+    [...bucket.entries()].sort((a, b) => b[1].delivered - a[1].delivered).forEach(([name, a]) => {
+      courierSheet.push([key === 'all' ? 'Total' : (key === 'fără dată' ? 'Fără dată' : monthLabel(key)), name, a.delivered, a.failed, Math.round(a.km), r2(a.amount), r2(a.cod), a.days.size]);
+    });
+  });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(monthSheet), 'Pe luni');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(courierSheet), 'Pe curieri');
+  XLSX.writeFile(wb, `rapoarte_livrari_${localDateString(new Date())}.xlsx`);
 }

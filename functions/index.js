@@ -125,6 +125,7 @@ exports.syncCourierRunToStops = onDocumentUpdated('courierRuns/{runId}', async (
   entries.forEach(([addrKey, s]) => {
     if (!s.stopId) return; // run-uri create înainte de Faza 4 nu au stops/ asociat — ignorate
     const status = s.status || 'pending';
+    recordDeliveryHistory(batch, event.params.runId, after, addrKey, s, before);
     const stopsAhead = status === 'pending'
       ? pendingOrders.filter((o) => o < s.order).length
       : 0;
@@ -164,6 +165,53 @@ exports.syncCourierRunToStops = onDocumentUpdated('courierRuns/{runId}', async (
   });
   await batch.commit();
 });
+
+/**
+ * Istoric pentru rapoarte (cerut 2026-12-13): fiecare comandă marcată livrată/nelivrată de curier
+ * devine o fișă mică în deliveries/{stopId} — păstrată și după „Resetează tot” la dispecer și
+ * după ce același courierRuns e refolosit pentru o zi nouă (care scoate opririle vechi din el).
+ * Scrisă doar când statusul chiar s-a schimbat, nu la fiecare poziție GPS. Dacă curierul
+ * revine la „în așteptare” (a apăsat greșit), fișa se șterge. Citită doar de dispecer
+ * (firestore.rules), scrisă doar de aici (drepturi admin).
+ */
+function recordDeliveryHistory(batch, runId, run, addrKey, s, before){
+  const status = s.status || 'pending';
+  const prev = before && before.stops ? before.stops[addrKey] : null;
+  const prevStatus = prev ? (prev.status || 'pending') : null;
+  if (prevStatus === status) return;
+  const ref = db.collection('deliveries').doc(s.stopId);
+  if (status !== 'delivered' && status !== 'failed'){
+    if (prevStatus === 'delivered' || prevStatus === 'failed') batch.delete(ref);
+    return;
+  }
+  batch.set(ref, {
+    stopId: s.stopId,
+    runId,
+    courierId: run.courierId != null ? run.courierId : null,
+    courierName: run.courierName || '',
+    deliveryDate: s.deliveryDate || run.date || '',
+    status,
+    amount: typeof s.amount === 'number' ? s.amount : null,
+    payment: s.payment || '',
+    clientName: s.name || '',
+    legKm: legGeometryKm(s.legGeometry),
+    recordedAt: FieldValue.serverTimestamp()
+  });
+}
+
+/** Lungimea (km) a drumului până la oprire, din geometria salvată pe traseu; null dacă lipsește. */
+function legGeometryKm(points){
+  if (!Array.isArray(points) || points.length < 2) return null;
+  let km = 0;
+  for (let i = 1; i < points.length; i++){
+    const a = points[i - 1], b = points[i];
+    const dLat = (b.lat - a.lat) * Math.PI / 180;
+    const dLng = (b.lng - a.lng) * Math.PI / 180;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+    km += 2 * 6371 * Math.asin(Math.sqrt(h));
+  }
+  return Math.round(km * 100) / 100;
+}
 
 /**
  * Un singur apel OSRM cu poziția curierului + toate opririle pending ca waypoint-uri, în ordine
